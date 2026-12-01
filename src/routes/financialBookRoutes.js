@@ -57,6 +57,8 @@ router.get('/',run(async ({query}) => {
     const funding = (await require('../services/sponsoredPayout').fundingPositions(transaction)).map(row=>({
       ...row,allocated:row.reserved,consumed:row.payout_costs,fee_residual_available:row.remaining
     }));
+    const commissionAllocations = await read(`SELECT withdrawal_id,account_id,amount_fcfa,recorded_at
+      FROM payout_fee_commission_allocations ORDER BY recorded_at DESC LIMIT 50`,[],transaction);
     const allocations = await read(`SELECT withdrawal_id,account_id,fee_fcfa
       FROM payout_fee_reservations WHERE state='reserved' ORDER BY withdrawal_id LIMIT 50`,[],transaction);
     const evidence = await read(`SELECT * FROM financial_funding_evidence
@@ -80,7 +82,7 @@ router.get('/',run(async ({query}) => {
     const providers = await read('SELECT code FROM payment_providers ORDER BY code',[],transaction);
     const kinds = await read('SELECT DISTINCT kind FROM financial_book ORDER BY kind',[],transaction);
     const tariffs = await read('SELECT * FROM votenow_fee_versions ORDER BY effective_at DESC,id DESC',[],transaction);
-    return {totals,positions,funding,allocations,evidence,review,providers,kinds,tariffs,entries:entries.slice(0,25),hasNext:entries.length>25};
+    return {totals,positions,funding,allocations,commissionAllocations,evidence,review,providers,kinds,tariffs,entries:entries.slice(0,25),hasNext:entries.length>25};
   });
 }));
 

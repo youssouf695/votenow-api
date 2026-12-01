@@ -23,7 +23,7 @@ exports.requestWithdrawal = async (req, res) => {
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
     const { integer, normalizePhone } = require('../services/kpayAmounts');
     const amount = integer(req.body.amount);
-    if (amount < 500 || amount > 10000000) return res.status(400).json({ error: 'Montant de retrait invalide (500 à 10 000 000 FCFA).' });
+    if (amount < 1) return res.status(400).json({ error: 'Montant de retrait invalide.' });
     if (['destination_phone','destination_account','destination_name','bank_name'].some(key => req.body[key] !== undefined)) return res.status(400).json({ error: 'Choisissez un bénéficiaire enregistré ; les coordonnées libres ne sont plus acceptées.' });
     // A replay returns the same reservation without requiring a new tariff lookup.
     const existing = await Withdrawal.findOne({where:{request_key:req.body.request_id}});
@@ -226,12 +226,22 @@ exports.getWithdrawalStats = async (req, res) => {
 exports.quoteWithdrawal = async (req,res) => {
  try {
   const {integer}=require('../services/kpayAmounts');const amount=integer(req.body.amount);
-  if(amount<500||amount>10000000)throw Object.assign(new Error('Montant de 500 à 10 000 000 FCFA requis'),{status:400});
   if(typeof req.body.beneficiary_id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(req.body.beneficiary_id))throw Object.assign(new Error('Bénéficiaire invalide'),{status:400});
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
   const quote=await withdrawalQuote(amount,beneficiary);
   if(quote.policy===sponsored.POLICY)await sponsored.checkFunding(quote);
   res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:review.mode(await review.policy(),amount),fee_policy:quote.policy});
- }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Tarif de retrait temporairement indisponible'});}
+ }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Tarif de retrait temporairement indisponible',...(['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?{code:error.code}:{})});}
+};
+
+exports.getWithdrawalLimits=async(req,res)=>{
+ try{
+  const id=req.query.beneficiary_id;
+  if(typeof id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))throw Object.assign(new Error('Bénéficiaire invalide'),{status:400});
+  const beneficiary=await WithdrawalBeneficiary.findOne({where:{id,user_id:req.user.id,deleted_at:null,verified_at:{[Op.ne]:null}}});
+  if(!beneficiary)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
+  const limits=await sponsored.limits(beneficiary.method);
+  res.set('Cache-Control','no-store').json({beneficiary_id:id,...limits});
+ }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Limites de retrait temporairement indisponibles'});}
 };

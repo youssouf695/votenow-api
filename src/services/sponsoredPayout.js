@@ -4,6 +4,8 @@ const POLICY = 'votenow_pays_v1';
 const enabled = () => process.env.WITHDRAWAL_VOTENOW_PAYS_ENABLED === 'true';
 const unavailable = () => Object.assign(new Error('Les retraits sans frais sont temporairement indisponibles.'), { status: 503 });
 const changed = () => Object.assign(new Error('Les conditions de transfert ont changé. Aucun transfert lancé.'), { status: 409 });
+const fundingUnavailable = () => Object.assign(new Error('La couverture réelle des frais prestataire est insuffisante pour ce retrait.'), {status:503,code:'PAYOUT_FEE_COVERAGE_INSUFFICIENT'});
+const treasuryUnavailable = () => Object.assign(new Error('La trésorerie globale du prestataire ne couvre pas ce retrait.'), {status:503,code:'PAYOUT_TREASURY_INSUFFICIENT'});
 
 async function requireAccounting() {
   const [[row]] = await db.query(`
@@ -14,7 +16,8 @@ async function requireAccounting() {
       AND to_regclass('payout_fee_funding') IS NOT NULL
       AND to_regclass('payout_fee_reservations') IS NOT NULL
       AND to_regclass('financial_book') IS NOT NULL
-      AND to_regclass('financial_funding_evidence') IS NOT NULL AS ready
+      AND to_regclass('financial_funding_evidence') IS NOT NULL
+      AND to_regclass('payout_fee_commission_allocations') IS NOT NULL AS ready
   `);
   if (!row?.ready) throw unavailable();
 }
@@ -23,16 +26,24 @@ async function quote(amount, rail, capabilityId, phone) {
   if (!enabled()) throw unavailable();
   await requireAccounting();
   const manager=require('./paymentProviders/manager');
-  const route = await manager.select({
+  const blocked=[];
+  let route;
+  try { route = await manager.select({
     environment: require('./paymentProviders/runtime').environment(),direction:'payout',amount,rail,capabilityId,
     phone,exactNet:true,accept:async (choice)=>{
       try{
-        if(!capabilityId)await checkFunding({...choice,provider_fee:choice.fee});
+        if(!capabilityId)await checkFunding({...choice,provider_fee:choice.fee}, null, false);
         await checkTreasury(choice);
         return true;
-      }catch(error){if(error.status===503)return false;throw error;}
+      }catch(error){if(error.status===503){blocked.push(error);return false;}throw error;}
     }
-  });
+  }); } catch(error) {
+    if(error.code==='NO_PAYMENT_PROVIDER'&&blocked.length){
+      if(blocked.some(item=>item.code==='PAYOUT_FEE_COVERAGE_INSUFFICIENT'))throw fundingUnavailable();
+      if(blocked.some(item=>item.code==='PAYOUT_TREASURY_INSUFFICIENT'))throw treasuryUnavailable();
+    }
+    throw error;
+  }
   const result = { ...route, amount, net: amount, fee: 0, provider_fee: route.fee,
     ...(route.net_contract==='merchant_pays_fee_v1'?{cash_required:route.cash_required}:{}), policy: POLICY };
   return result;
@@ -65,14 +76,28 @@ async function revalidate(withdrawal) {
   return frozen;
 }
 
-async function checkFunding(quote, transaction) {
+async function checkFunding(quote, transaction, allocate=true, withdrawalId=null) {
   const account = quote.provider_selection.account_id;
   // Serialize all new reservations for this merchant account. The fee pool is
   // derived from reconciled ledger entries; it is never written as invented funding.
   if (transaction) await db.query('SELECT id FROM provider_accounts WHERE id=:account FOR UPDATE',
     {replacements:{account},transaction});
-  const [position] = await fundingPositions(transaction,account);
-  if (!position || BigInt(position.remaining) < BigInt(quote.provider_fee)) throw unavailable();
+  let [position] = await fundingPositions(transaction,account);
+  if (!position) throw fundingUnavailable();
+  const gap = BigInt(quote.provider_fee) - BigInt(position.remaining);
+  if (gap > 0n) {
+    if (!transaction || !allocate || !withdrawalId) {
+      if (BigInt(position.commission_available) < gap) throw fundingUnavailable();
+      return;
+    }
+    if (BigInt(position.commission_available) < gap) throw fundingUnavailable();
+    await db.query(`INSERT INTO payout_fee_commission_allocations(withdrawal_id,account_id,amount_fcfa)
+      VALUES(:withdrawal,:account,:amount)`, {
+      replacements:{withdrawal:withdrawalId,account,amount:gap.toString()},transaction
+    });
+    [position] = await fundingPositions(transaction,account);
+  }
+  if (BigInt(position.remaining) < BigInt(quote.provider_fee)) throw fundingUnavailable();
 }
 
 async function fundingPositions(transaction, accountId=null) {
@@ -90,13 +115,15 @@ async function fundingPositions(transaction, accountId=null) {
       GROUP BY b.provider_account_id,b.operation_id
     ), collection_costs AS (
       SELECT b.provider_account_id AS account_id,b.operation_id,
-        coalesce(sum(l.amount) FILTER(WHERE l.account='collection_cost'),0) AS cost
+        coalesce(sum(l.amount) FILTER(WHERE l.account='collection_cost'),0) AS cost,
+        coalesce(sum(l.amount) FILTER(WHERE l.account='reconciliation_difference'),0) AS difference
       FROM financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) l(account text,amount numeric)
       WHERE b.kind='collection_settlement' AND b.provider_account_id IS NOT NULL
         AND (:account IS NULL OR b.provider_account_id=CAST(:account AS uuid))
       GROUP BY b.provider_account_id,b.operation_id
     ), settled_collections AS (
-      SELECT f.account_id,sum(f.collected) AS collected_fees,sum(c.cost) AS collection_costs
+      SELECT f.account_id,sum(f.collected) AS collected_fees,sum(c.cost) AS collection_costs,
+        sum(f.collected) FILTER (WHERE coalesce(c.difference,0)=0) AS reconciled_fees
       FROM fee_entries f JOIN collection_costs c USING(account_id,operation_id)
       GROUP BY f.account_id
     ), payout_costs AS (
@@ -119,17 +146,35 @@ async function fundingPositions(transaction, accountId=null) {
       FROM payout_fee_reservations r LEFT JOIN kpay_operations o ON o.id=r.operation_id
       WHERE :account IS NULL OR r.account_id=CAST(:account AS uuid)
       GROUP BY r.account_id
+    ), commission_pool AS (
+      SELECT a.id AS account_id,
+        coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0) AS commission_allocated,
+        greatest(0,coalesce(-sum(v.amount) FILTER(WHERE v.account='commercial_commission'),0)
+          -coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0)) AS available
+      FROM accounts a
+      LEFT JOIN financial_book b ON b.provider_account_id=a.id AND b.kind='mobile_vote'
+      LEFT JOIN LATERAL jsonb_to_recordset(b.lines) v(account text,amount numeric) ON true
+      WHERE EXISTS (SELECT 1 FROM financial_book s
+        CROSS JOIN LATERAL jsonb_to_recordset(s.lines) sl(account text,amount numeric)
+        WHERE s.kind='collection_settlement' AND s.provider_account_id=a.id AND s.operation_id=b.operation_id
+          AND sl.account='reconciliation_difference' AND sl.amount=0)
+      GROUP BY a.id
     )
-    SELECT a.id,a.provider_code,a.account_key,a.funded,
+    SELECT a.id,a.provider_code,a.account_key,
+      coalesce((SELECT sum(e.amount_delta) FROM financial_funding_evidence e WHERE e.account_id=a.id),0) AS funded,
+      a.funded AS funding_envelope,
       coalesce(s.collected_fees,0) AS collected_fees,
       coalesce(s.collection_costs,0) AS collection_costs,
       coalesce(p.actual_payout_costs,0) AS payout_costs,
+      coalesce(cp.available,0) AS commission_available,
+      coalesce(cp.commission_allocated,0) AS commission_allocated,
       coalesce(x.reserved,0) AS reserved,coalesce(x.unresolved_settled,0) AS unresolved_settled,
       floor(greatest(0,coalesce(s.collected_fees,0)-coalesce(s.collection_costs,0)-coalesce(p.actual_payout_costs,0))) AS fee_residual,
-      greatest(0,a.funded+floor(greatest(0,coalesce(s.collected_fees,0)-coalesce(s.collection_costs,0)-coalesce(p.actual_payout_costs,0)))
+      greatest(0,a.funded+coalesce(s.collected_fees,0)-coalesce(s.collection_costs,0)-coalesce(p.actual_payout_costs,0)
         -coalesce(x.reserved,0)-coalesce(x.unresolved_settled,0)) AS remaining
     FROM accounts a LEFT JOIN settled_collections s ON s.account_id=a.id
     LEFT JOIN payout_costs p ON p.account_id=a.id LEFT JOIN allocations x ON x.account_id=a.id
+    LEFT JOIN commission_pool cp ON cp.account_id=a.id
     ORDER BY a.provider_code,a.account_key
   `,{replacements:{account:accountId},transaction,logging:false});
   return rows;
@@ -149,7 +194,20 @@ async function checkTreasury(quote,operationId=null) {
     replacements:{account:selection.account_id,exclude:operationId}
   });
   const required=quote.cash_required??quote.gross;
-  if(available==null||Number(available)-Number(pending.total)<required)throw unavailable();
+  if(available==null||Number(available)-Number(pending.total)<required)throw treasuryUnavailable();
+}
+
+async function limits(rail) {
+  if(!enabled())throw unavailable();
+  if(!['mtn_momo','orange_money'].includes(rail))throw Object.assign(new Error('Réseau de retrait invalide.'),{status:400});
+  const [rows]=await db.query(`SELECT c.min_amount,c.max_amount FROM provider_capabilities c
+    JOIN provider_accounts a ON a.id=c.account_id JOIN payment_providers p ON p.code=a.provider_code
+    WHERE a.environment='production' AND a.enabled AND p.enabled AND c.enabled AND c.direction='payout'
+      AND c.rail=:rail AND c.exact_net_confirmed
+      AND EXISTS(SELECT 1 FROM provider_tariff_versions t WHERE t.capability_id=c.id AND t.effective_at<=now())
+    ORDER BY c.priority`,{replacements:{rail},logging:false});
+  if(!rows.length)throw unavailable();
+  return {minimum:Math.min(...rows.map(row=>Number(row.min_amount))),maximum:Math.max(...rows.map(row=>Number(row.max_amount)))};
 }
 
 async function assertReserved(withdrawal, transaction) {
@@ -168,7 +226,7 @@ async function postFee(withdrawal, kind, transaction, operationId) {
   if (!matches(withdrawal, quote)) throw changed();
   const replacements = { id: withdrawal.id, account: quote.provider_selection.account_id, fee: quote.provider_fee, operationId };
   if (kind === 'reserve') {
-    await checkFunding(quote, transaction);
+    await checkFunding(quote, transaction, true, withdrawal.id);
     await db.query(`INSERT INTO payout_fee_reservations(withdrawal_id,account_id,fee_fcfa,state)
       VALUES (:id,:account,:fee,'reserved')`, { replacements, transaction });
     return;
@@ -183,4 +241,4 @@ async function postFee(withdrawal, kind, transaction, operationId) {
   if (!closed) throw changed();
 }
 
-module.exports = { POLICY, enabled, quote, checkTreasury, matches, revalidate, checkFunding, fundingPositions, assertReserved, postFee, changed };
+module.exports = { POLICY, enabled, quote, limits, checkTreasury, matches, revalidate, checkFunding, fundingPositions, assertReserved, postFee, changed };
