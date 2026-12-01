@@ -4,6 +4,7 @@ const { auth } = require('../middleware/auth');
 
 const router = express.Router();
 router.use(require('../middleware/loginRestriction'));
+router.use(require('./passwordRecoveryRoutes'));
 
 router.post('/register', authController.register);
 router.post('/login', authController.login);

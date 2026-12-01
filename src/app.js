@@ -37,6 +37,7 @@ app.use(express.urlencoded({
   limit: '100kb'
 }));
 
+app.post('/api/payments/webhook/campay/:environment/:account',require('./services/paymentProviders/campayReconciliation').callback);
 app.use('/api', protectSensitiveActions);
 
 app.use('/api/analytics',require('./routes/analyticsRoutes'));
@@ -48,6 +49,8 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/votes', voteRoutes);
 app.use('/api/withdrawals', withdrawalRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/claims', require('./routes/financialClaimRoutes').organizer);
+app.use('/api/contracts', require('./routes/organizerContractRoutes').organizer);
 app.use('/api/stats', statsRoutes);
 app.use('/api/subscription-plans', subscriptionRoutes);
 app.use('/api/verifications', verificationRoutes); // ← AJOUT

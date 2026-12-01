@@ -83,7 +83,7 @@ async function payoutQuote(withdrawal) {
 }
 
 // Called by signed webhooks, authenticated status lookups and internal deposit failures.
-async function applyEvent(event, internal = false, verifiedLookup = false, providerCode = 'kpay') {
+async function applyEvent(event, internal = false, verifiedLookup = false, providerCode = 'kpay', authorizedRepair = false) {
     const prefix = event.event?.startsWith('payout.') ? 'PAYOUT' : 'DEPOSIT';
     const endings = {completed: 'COMPLETED', failed: 'FAILED', cancelled: 'CANCELLED'};
     const expected = endings[event.event?.split('.')[1]];
@@ -96,7 +96,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
         });
         if (!operation) throw failure('Opération inconnue', 404);
         if ((operation.pricing_snapshot?.provider_selection?.provider_code || 'kpay') !== providerCode) throw failure('Fournisseur incohérent');
-        if ((operation.kind !== prefix && !(operation.kind==='WALLET_TOPUP'&&prefix==='DEPOSIT')) || operation.environment !== getConfig().mode) throw failure('Opération incohérente');
+        if ((operation.kind !== prefix && !(operation.kind==='WALLET_TOPUP'&&prefix==='DEPOSIT')) || operation.environment !== (providerCode==='kpay'?getConfig().mode:require('./paymentProviders/runtime').environment())) throw failure('Opération incohérente');
         const payout = operation.kind === 'PAYOUT';
         if (operation.kind==='WALLET_TOPUP'&&internal&&expected==='COMPLETED') throw failure('Confirmation de recharge invalide');
         if (payout && (internal || typeof event.paymentId !== 'string' || !event.paymentId.trim() ||
@@ -108,9 +108,15 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
         if (event.phoneNumber && operation.request_payload.phoneNumber && normalizePhone(event.phoneNumber) !== operation.request_payload.phoneNumber) throw failure('Bénéficiaire incohérent');
         if (event.provider && operation.request_payload.provider && event.provider !== operation.request_payload.provider) throw failure('Opérateur incohérent');
         if (!internal && operation.provider_id && operation.provider_id !== event.paymentId) throw failure('Référence incohérente');
+        if(!payout){
+            const [refund]=await sequelize.query("SELECT 1 FROM financial_claim_refunds WHERE operation_id=$1 AND status<>'failed'",
+                {bind:[operation.id],transaction,type:sequelize.QueryTypes.SELECT,logging:false});
+            if(refund)return Object.assign(operation,{error_code:'REFUND_RESERVED'});
+        }
+        const repair=authorizedRepair&&verifiedLookup&&!payout&&expected==='COMPLETED'&&operation.status!=='COMPLETED';
         const pendingFailure = payout && operation.status === 'RECONCILIATION' && operation.error_code === 'PAYOUT_FAILURE_UNVERIFIED';
         const resolvesPendingFailure = pendingFailure && (expected === 'COMPLETED' || (verifiedLookup && expected === operation.last_event?.status));
-        if (terminal.has(operation.status) && !resolvesPendingFailure && !(expected==='COMPLETED'&&resumableWalletNetCheck(operation))) {
+        if (terminal.has(operation.status) && !repair && !resolvesPendingFailure && !(expected==='COMPLETED'&&resumableWalletNetCheck(operation))) {
             if (payout) {
                 if ((pendingFailure && expected !== operation.last_event?.status) ||
                     (operation.status !== expected && operation.status !== 'RECONCILIATION')) {
@@ -159,7 +165,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
         if (operation.kind === 'WALLET_TOPUP') {
             const {WalletTopup,WalletEntry}=require('../models/Wallet');
             const topup=await WalletTopup.findByPk(operation.domain_id,{transaction,lock:transaction.LOCK.UPDATE});
-            if(!topup||topup.status!=='pending')throw failure('Recharge déjà finalisée ou absente',409);
+            if(!topup||(topup.status!=='pending'&&!(repair&&topup.status==='failed')))throw failure('Recharge déjà finalisée ou absente',409);
             if(expected==='COMPLETED'){
                 const policy=topup.pricing_snapshot?.fee_policy;
                 const {POLICY}=require('./walletTopupPricing');
@@ -181,7 +187,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
         } else if (prefix === 'DEPOSIT') {
             const payment = await Payment.findByPk(operation.domain_id, {transaction, lock: transaction.LOCK.UPDATE});
             if (!payment) throw new Error('Paiement local absent');
-            if (payment.status !== 'pending') {
+            if (payment.status !== 'pending' && !(repair&&payment.status==='failed'&&!await Vote.count({where:{payment_id:payment.id},transaction}))) {
                 await operation.update({
                     ...details,
                     status: 'RECONCILIATION',
@@ -258,10 +264,10 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
                 }
                 if (withdrawal.fee_policy === sponsored.POLICY) {
                     const frozen = withdrawal.pricing_snapshot;
-                    const actualFee = fee ?? (event.feeAmount == null ? operation.expected_amount - delivered : null);
+                    const actualFee = fee ?? (providerCode==='kpay'&&event.feeAmount == null ? operation.expected_amount - delivered : null);
                     if (!sponsored.matches(withdrawal, operation.pricing_snapshot) ||
                         operation.target_net !== withdrawal.amount_fcfa || operation.expected_amount !== frozen.gross ||
-                        actualFee !== frozen.provider_fee) {
+                        (frozen.net_contract!=='merchant_pays_fee_v1'&&actualFee !== frozen.provider_fee)) {
                         await operation.update({...details, status:'RECONCILIATION', error_code:'PAYOUT_SPONSORED_TERMS_MISMATCH'}, {transaction});
                         return operation;
                     }
@@ -337,9 +343,9 @@ function operationClient(operation) {
     if (!operation.pricing_snapshot?.provider_selection) return client;
     const adapter = require('./paymentProviders/manager').operationAdapter(operation);
     return {
-        initiateWithdrawal: payload => adapter.initiate('payout',payload),
-        initiatePayment: payload => adapter.initiate('deposit',payload),
-        getPayment: id => adapter.lookup(id)
+        initiateWithdrawal: payload => adapter.initiate('payout',payload,operation),
+        initiatePayment: payload => adapter.initiate('deposit',payload,operation),
+        getPayment: id => adapter.lookup(id,operation)
     };
 }
 
@@ -347,13 +353,19 @@ async function startProviderRequest(operation, transaction) {
     if (managedOperation(operation)) {
         await require('./paymentProviders/manager').assertDispatch(operation,transaction);
     }
+    if(operation.kind==='PAYOUT'&&operation.pricing_snapshot?.policy===sponsored.POLICY){
+        const selection=operation.pricing_snapshot.provider_selection;
+        await sequelize.query('SELECT pg_advisory_xact_lock(hashtextextended(:account,0))',{replacements:{account:selection.account_id},transaction});
+        try{await sponsored.checkTreasury(operation.pricing_snapshot,operation.id);}
+        catch(error){if(error.status===503)error.code='NO_PAYMENT_PROVIDER';throw error;}
+    }
     const selected = operationClient(operation);
     return operation.kind === 'PAYOUT'
         ? selected.initiateWithdrawal(operation.request_payload)
         : selected.initiatePayment(operation.request_payload);
 }
 
-async function dispatch(operationId) {
+async function dispatch(operationId,excludedCapability=null) {
     let organizerId;
     const operation = await sequelize.transaction(async transaction => {
         const row = await KpayOperation.findByPk(operationId, {transaction, lock: transaction.LOCK.UPDATE});
@@ -368,7 +380,7 @@ async function dispatch(operationId) {
                 throw unavailableKpayTotal();
             }
         }
-        if(row.environment!==getConfig().mode)throw failure('Cette tentative appartient à un autre environnement de paiement.',409);
+        if(row.environment!==(row.pricing_snapshot?.provider_selection?.provider_code==='campay'?require('./paymentProviders/runtime').environment():getConfig().mode))throw failure('Cette tentative appartient à un autre environnement de paiement.',409);
         if(!['DEPOSIT','PAYOUT','WALLET_TOPUP'].includes(row.kind))throw failure('Type d’opération inconnu',409);
 
         if (row.kind === 'PAYOUT') {
@@ -409,7 +421,17 @@ async function dispatch(operationId) {
         if (row.kind==='WALLET_TOPUP'&&row.pricing_snapshot?.fee_policy&&row.pricing_snapshot.fee_policy===require('./walletTopupPricing').POLICY) {
             await require('./votenowFees').requireTopupAccounting(transaction);
         }
-        if (managedOperation(row)) await require('./paymentProviders/manager').assertDispatch(row,transaction);
+        if (managedOperation(row)) {
+            const manager=require('./paymentProviders/manager');
+            if(excludedCapability&&row.pricing_snapshot?.provider_selection?.capability_id===excludedCapability)
+                await manager.replaceUnsentDeposit(row,transaction,excludedCapability);
+            try{await manager.assertDispatch(row,transaction);}
+            catch(error){
+                if(error.code!=='NO_PAYMENT_PROVIDER'||row.kind==='PAYOUT')throw error;
+                await manager.replaceUnsentDeposit(row,transaction,excludedCapability);
+                await manager.assertDispatch(row,transaction);
+            }
+        }
         await row.update({status: 'INITIATING', started_at: new Date()}, {transaction});
         return row;
     });
@@ -423,6 +445,15 @@ async function dispatch(operationId) {
                 : await startProviderRequest(operation);
     } catch (error) {
         if (error.code === 'PAYOUT_ORGANIZER_SUSPENDED') throw error;
+        const selection=operation.pricing_snapshot?.provider_selection;
+        if ((!error.definitive||[401,403,429].includes(error.providerHttpStatus))&&error.code!=='NO_PAYMENT_PROVIDER'&&selection)
+            await require('./paymentProviders/runtime').record(selection,false).catch(()=>{});
+        if(error.code==='PROVIDER_PRE_SEND'){
+            await restoreUnsent(operation.id);
+            if(operation.kind!=='PAYOUT'&&!excludedCapability&&selection?.capability_id)
+                return dispatch(operationId,selection.capability_id);
+            throw error;
+        }
         if (error.code === 'NO_PAYMENT_PROVIDER') {
             await restoreUnsent(operation.id);
             throw error;
@@ -458,6 +489,7 @@ async function dispatch(operationId) {
         return;
     }
     let replay;
+    let validAcknowledgement;
     await sequelize.transaction(async transaction => {
         const row = await KpayOperation.findByPk(operation.id, {transaction, lock: transaction.LOCK.UPDATE});
         if (row.kind === 'PAYOUT' && terminal.has(row.status)) return;
@@ -470,12 +502,14 @@ async function dispatch(operationId) {
             (result.currency && result.currency !== 'XAF') ||
             (typeof result.isTest === 'boolean' && result.isTest !== (row.environment === 'sandbox')) ||
             (row.provider_id && row.provider_id !== result.id)) {
+            validAcknowledgement=false;
             if (row.kind === 'PAYOUT' ? row.status === 'INITIATING' : !terminal.has(row.status)) await row.update({
                 status: 'UNKNOWN',
                 error_code: 'INIT_RESPONSE_MISMATCH'
             }, {transaction});
             return;
         }
+        validAcknowledgement=true;
         if (row.kind==='WALLET_TOPUP'&&terminal.has(row.status)) return;
         const changes = {provider_id: result.id, provider_reference: result.reference || null};
         if (row.kind === 'PAYOUT' && ['FAILED', 'CANCELLED'].includes(result.status)) {
@@ -507,6 +541,8 @@ async function dispatch(operationId) {
         // Seul le webhook signé déclenche le succès, même si l'init annonce COMPLETED.
         if (row.status === 'AWAITING_DETAILS' && row.last_event) replay = row.last_event;
     });
+    if(validAcknowledgement!==undefined&&operation.pricing_snapshot?.provider_selection)
+        await require('./paymentProviders/runtime').record(operation.pricing_snapshot.provider_selection,validAcknowledgement).catch(()=>{});
     if (replay) await applyEvent(replay,false,false,operation.pricing_snapshot?.provider_selection?.provider_code || 'kpay');
 }
 
@@ -522,6 +558,7 @@ async function reconcileDeposit(operationId) {
     if (now - (lastLookup.get(operationId) || 0) < 15000) return;
     lastLookup.set(operationId, now);
     try {
+        if(operation.pricing_snapshot?.provider_selection?.provider_code==='campay')return await reconcileCamPay(operation,operation.provider_id);
         const response = await operationClient(operation).getPayment(operation.provider_id);
         // Le GET officiel renvoie directement l'objet paiement.
         const data = response?.data?.payment ?? response?.payment ?? response?.data ?? response;
@@ -567,4 +604,16 @@ async function reconcileDeposit(operationId) {
     }
 }
 
-module.exports = {operationClient,hash, payoutQuote, dispatch, applyEvent, optionalAmount, failure, reconcileDeposit};
+async function reconcileCamPay(operation,id){
+    if(operation.pricing_snapshot?.provider_selection?.provider_code!=='campay'||
+       (operation.provider_id&&operation.provider_id!==id))throw failure('Référence incohérente.',409);
+    const data=await operationClient(operation).getPayment(id);
+    const expected=operation.request_payload;
+    if(data.id!==id||data.externalId!==operation.external_id||data.amount!==operation.expected_amount||
+       data.currency!=='XAF'||data.provider!==expected.provider||!data.phoneNumber||
+       normalizePhone(data.phoneNumber)!==expected.phoneNumber)throw failure('Confirmation incohérente.',409);
+    if(!['COMPLETED','FAILED'].includes(data.status))return operation;
+    return applyEvent({...data,paymentId:id,event:`${operation.kind==='PAYOUT'?'payout':'payment'}.${data.status.toLowerCase()}`},false,true,'campay');
+}
+
+module.exports = {reconcileCamPay,operationClient,hash, payoutQuote, dispatch, applyEvent, optionalAmount, failure, reconcileDeposit};

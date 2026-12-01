@@ -12,6 +12,10 @@ const run = fn => async (req,res) => {
 };
 
 router.get('/',run(() => manager.list()));
+router.patch('/routing-policy',run(req=>manager.updatePolicy(req.user,req.body)));
+router.post('/accounts/:id/balance-refresh',run(req=>manager.accountBalance(req.params.id)));
+router.post('/accounts/:id/history',run(req=>manager.accountHistory(req.params.id,req.body||{})));
+router.patch('/providers/:id/position',run(req => manager.reorder(req.user,req.params.id,req.body)));
 router.patch('/providers/:id',run(req => manager.update(req.user,'provider',req.params.id,req.body)));
 router.patch('/accounts/:id',run(req => manager.update(req.user,'account',req.params.id,req.body)));
 router.patch('/capabilities/:id',run(req => manager.update(req.user,'capability',req.params.id,req.body)));

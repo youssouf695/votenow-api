@@ -11,13 +11,17 @@ async function handleWebhook(req, res) {
     const { webhookSecret } = getConfig();
     if (!validSignature(req.body, req.get('X-KPAY-Signature'), webhookSecret)) return res.status(400).json({ error: 'Signature invalide' });
     const event = JSON.parse(req.body.toString('utf8'));
-    if (!/^(payment|payout)\.(completed|failed|cancelled)$/.test(event.event || '')) return res.status(200).json({ received: true });
+    if (!/^(payment|payout|refund)\.(completed|failed|cancelled)$/.test(event.event || '')) return res.status(200).json({ received: true });
     const header = req.get('X-KPAY-Event');
     if (header && header !== event.event) return res.status(400).json({ error: 'Notification incohérente' });
     const {recordReceipt}=require('../services/transactionAudit');
     const digest=crypto.createHash('sha256').update(req.body).digest('hex');
     await recordReceipt(digest,event,'received');
-    try{await applyEvent(event);await recordReceipt(digest,event,'applied',false)}
+    try{
+      if(event.event.startsWith('refund.'))await require('../services/financialClaimFinance').hint(event);
+      else await applyEvent(event);
+      await recordReceipt(digest,event,'applied',false);
+    }
     catch(error){await recordReceipt(digest,event,'rejected',false);throw error}
     return res.status(200).json({ received: true });
   } catch (error) {

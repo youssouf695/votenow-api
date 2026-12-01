@@ -9,10 +9,23 @@ const campaignCommission = require('../controllers/campaignCommissionController'
 // Toutes les routes admin nécessitent authentification et rôle admin
 router.use(auth);
 router.use(authorize('admin'));
+router.use('/claims', require('./financialClaimRoutes').admin);
+router.use('/contracts',require('./organizerContractRoutes').admin);
 router.post('/users/:userId/wallet-card',require('./walletCardRoutes').admin);
+router.use('/cards', require('./cardAdminRoutes'));
 router.use('/finance/book', require('./financialBookRoutes'));
 router.use('/finance/payment-providers', require('./paymentProviderAdminRoutes'));
 router.use('/transactions', require('./transactionRoutes'));
+router.get('/commissions',campaignCommission.getGlobal);
+router.patch('/commissions',[
+  body('commission_rate').isFloat({min:0,max:50})
+],campaignCommission.updateGlobal);
+router.get('/users/:userId/commission',[
+  param('userId').isUUID()
+],campaignCommission.getOrganizerOverride);
+router.patch('/users/:userId/commission',[
+  param('userId').isUUID(),body('inherit').optional().isBoolean(),body('commission_rate').optional().isFloat({min:0,max:50})
+],campaignCommission.updateOrganizer);
 
 // ==================== DASHBOARD ====================
 
@@ -21,6 +34,11 @@ router.use('/transactions', require('./transactionRoutes'));
  * @desc    Dashboard principal
  */
 router.get('/dashboard', adminController.getDashboard); // ← Vérifie que la fonction existe
+router.get('/overview', async (req,res)=>{
+  res.set('Cache-Control','no-store');
+  try { res.json(await require('../services/adminOverview').overview(req.query)); }
+  catch (error) { res.status(error.status||503).json({error:error.status?error.message:'Synthèse administrative indisponible.'}); }
+});
 
 // ==================== GESTION DES UTILISATEURS ====================
 
@@ -32,7 +50,8 @@ router.get('/users', [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
   query('role').optional().isIn(['admin', 'organizer', 'voter']),
-  query('verified').optional().isBoolean()
+  query('verified').optional().isBoolean(),
+  query('suspended').optional().isIn(['true','false'])
 ], adminController.getUsers);
 
 /**
@@ -100,9 +119,20 @@ router.put('/events/:eventId', [
  * @route   GET /api/admin/withdrawals
  * @desc    Liste toutes les demandes de retrait
  */
+const withdrawalPolicy=require('../services/withdrawalReview');
+const policyAction=action=>async(req,res)=>{
+ res.set('Cache-Control','no-store');
+ try{res.json(await action(req));}
+ catch(error){res.status(error.status||503).json({error:error.status?error.message:'Politique de retrait indisponible.'});}
+};
+router.get('/withdrawals/policy',policyAction(()=>withdrawalPolicy.policy()));
+router.patch('/withdrawals/policy',policyAction(req=>withdrawalPolicy.configure(req.body||{})));
 router.get('/withdrawals', [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
+  query('search').optional().isString().isLength({max:150}),
+  query('decision_only').optional().isIn(['true']),
+  query('provider_code').optional().matches(/^[a-z0-9_-]{1,40}$/),
   query('status').optional().isIn(['pending', 'processing', 'done', 'rejected', 'cancelled'])
 ], adminController.getWithdrawals);
 

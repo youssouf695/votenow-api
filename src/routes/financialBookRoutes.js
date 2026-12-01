@@ -54,16 +54,9 @@ router.get('/',run(async ({query}) => {
          WHERE b.kind IN ('opening_organizer','opening_reserve') AND line->>'account'='historical_unprovisioned') AS historical_unprovisioned,
         (SELECT min(effective_at) FROM votenow_fee_versions) AS coverage_since
     `,[],transaction);
-    const funding = await read(`
-      SELECT a.id,a.account_key,a.provider_code,coalesce(f.funded_fcfa,0) AS funded,
-        coalesce(r.reserved,0) AS allocated,coalesce(r.settled,0) AS consumed,
-        coalesce(f.funded_fcfa,0)-coalesce(r.reserved,0)-coalesce(r.settled,0) AS remaining
-      FROM provider_accounts a LEFT JOIN payout_fee_funding f ON f.account_id=a.id
-      LEFT JOIN (SELECT account_id,sum(fee_fcfa) FILTER (WHERE state='reserved') AS reserved,
-        sum(fee_fcfa) FILTER (WHERE state='settled') AS settled
-        FROM payout_fee_reservations GROUP BY account_id) r ON r.account_id=a.id
-      WHERE a.environment='production' ORDER BY a.provider_code,a.account_key
-    `,[],transaction);
+    const funding = (await require('../services/sponsoredPayout').fundingPositions(transaction)).map(row=>({
+      ...row,allocated:row.reserved,consumed:row.payout_costs,fee_residual_available:row.remaining
+    }));
     const allocations = await read(`SELECT withdrawal_id,account_id,fee_fcfa
       FROM payout_fee_reservations WHERE state='reserved' ORDER BY withdrawal_id LIMIT 50`,[],transaction);
     const evidence = await read(`SELECT * FROM financial_funding_evidence

@@ -4,6 +4,7 @@ const {Event} = require('../models');
 const failure = (message,status = 400) => Object.assign(new Error(message),{status});
 const query = async (sql,replacements,transaction) => (await db.query(sql,{replacements,transaction}))[0];
 const scope = {type:'campaign_commission',changed:'CAMPAIGN_COMMISSION_CHANGED',noop:'CAMPAIGN_COMMISSION_NOOP'};
+const settingsTable='commercial_commission_settings';
 
 function uuid(value) {
   if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)) throw failure('Référence invalide');
@@ -19,9 +20,44 @@ function reason(value) {
   if (typeof value !== 'string' || value.trim().length<10 || value.length>1000) throw failure('Motif interne de 10 à 1 000 caractères requis');
   return value.trim();
 }
+async function resolve(organizerId, campaignOverride=null, transaction) {
+  const rows=await query(`SELECT s.default_rate,u.commission_rate_override FROM commercial_commission_settings s
+    JOIN users u ON u.id=:organizer WHERE s.singleton`,{organizer:organizerId},transaction);
+  if(!rows[0]) throw failure('Configuration des commissions indisponible',503);
+  if(campaignOverride!==null && campaignOverride!==undefined) return {commission_rate:Number(campaignOverride),origin:'campaign'};
+  if(rows[0].commission_rate_override!==null) return {commission_rate:Number(rows[0].commission_rate_override),origin:'organizer'};
+  return {commission_rate:Number(rows[0].default_rate),origin:'global'};
+}
+async function global() {
+  const [row]=await query('SELECT default_rate,updated_at FROM commercial_commission_settings WHERE singleton');
+  if(!row) throw failure('Configuration des commissions indisponible',503);
+  return {commission_rate:Number(row.default_rate),origin:'global',updated_at:row.updated_at};
+}
+async function setGlobal(input) {
+  const next=rate(input.commission_rate);
+  return db.transaction(async transaction=>{
+    const [row]=await query(`UPDATE commercial_commission_settings SET default_rate=:rate,updated_at=now() WHERE singleton RETURNING default_rate,updated_at`,{rate:next},transaction);
+    if(!row) throw failure('Configuration des commissions indisponible',503);
+    return {commission_rate:Number(row.default_rate),origin:'global',updated_at:row.updated_at};
+  });
+}
+async function setOrganizer(userId,input) {
+  const next=input.inherit===true?null:rate(input.commission_rate);
+  return db.transaction(async transaction=>{
+    const [user]=await query(`UPDATE users SET commission_rate_override=:rate WHERE id=:id AND role='organizer' RETURNING id`,{id:userId,rate:next},transaction);
+    if(!user) throw failure('Organisateur introuvable',404);
+    return resolve(userId,null,transaction);
+  });
+}
+async function organizer(userId) {
+  const [row]=await query(`SELECT commission_rate_override FROM users WHERE id=:id AND role='organizer'`,{id:userId});
+  if(!row) throw failure('Organisateur introuvable',404);
+  return {...await resolve(userId),commission_rate_override:row.commission_rate_override===null?null:Number(row.commission_rate_override)};
+}
 
 async function changeLocked(event, actor, input, transaction) {
-  const next=rate(input.commission_rate);
+  const inherited=input.inherit===true;
+  const next=inherited?(await resolve(event.organizer_id,null,transaction)).commission_rate:rate(input.commission_rate);
   const previous=Number(event.commission_rate);
   const requestId=input.request_id == null ? null : uuid(input.request_id);
   if (!requestId && next===previous) return {replayed:false};
@@ -39,7 +75,11 @@ async function changeLocked(event, actor, input, transaction) {
       return {replayed:true};
     }
   }
-  if (next!==previous) await event.update({commission_rate:next},{transaction});
+  if (next!==previous || inherited) {
+    const accepted=await query(`SELECT commission_rate FROM organizer_contracts WHERE event_id=:id AND status='accepted' ORDER BY version DESC LIMIT 1`,{id:event.id},transaction);
+    if(accepted[0]&&Number(accepted[0].commission_rate)!==next) throw failure('Un contrat accepté fixe actuellement un autre taux. Établissez une nouvelle version avant de modifier la commission.',409);
+    await event.update({commission_rate:next,commission_rate_override:inherited?null:next},{transaction});
+  }
   await query(`
     INSERT INTO transaction_admin_actions(actor_id,actor_name,action,entity_type,entity_id,reason,details)
     VALUES (:actor,:name,:action,:type,:id,:why,CAST(:details AS jsonb))
@@ -55,7 +95,7 @@ async function change(eventId,actor,input={}) {
     if (!event) throw failure('Campagne introuvable',404);
     if (event.archived_at) throw failure('Campagne archivée : modification interdite',409);
     const result=await changeLocked(event,actor,input,transaction);
-    return {event_id:id,commission_rate:Number(event.commission_rate),...result};
+    return {event_id:id,commission_rate:Number(event.commission_rate),...await resolve(event.organizer_id,event.commission_rate_override,transaction),...result};
   });
 }
 
@@ -64,7 +104,7 @@ async function read(eventId,owner=null,page=1) {
   const number=Number(page);
   if (!Number.isInteger(number)||number<1||number>10000) throw failure('Page invalide');
   return db.transaction(async transaction=>{
-    const event=await Event.findOne({attributes:['id','organizer_id','commission_rate'],
+    const event=await Event.findOne({attributes:['id','organizer_id','commission_rate','commission_rate_override'],
       where:owner?{id,organizer_id:owner}:{id},transaction,lock:transaction.LOCK.SHARE});
     if (!event) throw failure('Campagne introuvable',404);
     const fields=owner?'':'actor_id,actor_name,reason,';
@@ -73,9 +113,11 @@ async function read(eventId,owner=null,page=1) {
       FROM transaction_admin_actions WHERE entity_type=:type AND entity_id=:id AND action=:changed
       ORDER BY id DESC LIMIT :limit OFFSET :offset
     `,{...scope,id,limit:owner?1:51,offset:owner?0:(number-1)*50},transaction);
-    const base={event_id:id,commission_rate:Number(event.commission_rate)};
+    const resolved=await resolve(event.organizer_id,event.commission_rate_override,transaction);
+    const base={event_id:id,commission_rate:Number(event.commission_rate),effective_rate:Number(event.commission_rate),origin:event.commission_rate_override===null?resolved.origin:'campaign',configured_origin:resolved.origin,
+      inherited_rate:resolved.commission_rate};
     return owner ? {...base,last_change:rows[0]||null} : {...base,organizer_id:event.organizer_id,
       history:rows.slice(0,50),page:number,has_more:rows.length>50};
   });
 }
-module.exports={change,changeLocked,read};
+module.exports={change,changeLocked,read,resolve,global,setGlobal,setOrganizer,organizer,rate};

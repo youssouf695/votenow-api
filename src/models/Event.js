@@ -77,6 +77,7 @@ const Event = sequelize.define('Event', {
       max: 50
     }
   },
+  commission_rate_override: { type: DataTypes.DECIMAL(5, 2), allowNull: true, validate: { min: 0, max: 50 } },
   status: {
     type: DataTypes.ENUM('draft', 'active', 'paused', 'closed'),
     defaultValue: 'draft'

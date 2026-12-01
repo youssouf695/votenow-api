@@ -67,10 +67,10 @@ function kpayVoteMode() {
   const local = ['development','test'].includes(process.env.NODE_ENV);
   if ((process.env.NODE_ENV === 'production' || (local && process.env.KPAY_LOCAL_LIVE_VOTES_ENABLED === 'true')) &&
       (process.env.KPAY_MODE || '').trim() === 'production' &&
-      require('../config/kpay').getConfig().mode === 'production') return 'live';
+      (process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true'||require('../config/kpay').getConfig().mode === 'production')) return 'live';
   if (local &&
     process.env.KPAY_SANDBOX_VOTES_ENABLED === 'true' &&
-    require('../config/kpay').getConfig().mode === 'sandbox') return 'sandbox';
+    (process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true'?process.env.KPAY_MODE==='sandbox':require('../config/kpay').getConfig().mode === 'sandbox')) return 'sandbox';
   return null;
 }
 

@@ -11,3 +11,7 @@ const run = handler => async (req,res) => {
 exports.getAdmin=run(req=>service.read(req.params.eventId,null,req.query.page));
 exports.updateAdmin=run(req=>service.change(req.params.eventId,req.user,req.body));
 exports.getOrganizer=run(req=>service.read(req.params.eventId,req.user.id));
+exports.getGlobal=run(()=>service.global());
+exports.updateGlobal=run(req=>service.setGlobal(req.body||{}));
+exports.updateOrganizer=run(req=>service.setOrganizer(req.params.userId,req.body||{}));
+exports.getOrganizerOverride=run(req=>service.organizer(req.params.userId));

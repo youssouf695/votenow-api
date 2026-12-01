@@ -6,6 +6,8 @@ const {
   cleanExpiredRateLimits
 } = require('./src/middleware/rateLimit');
 
+const {cleanup: cleanPasswordRecoveries}=require('./src/services/passwordRecovery');
+
 const PORT = env.port;
 process.on('uncaughtException', (err) => {
   console.error('💥 UNCAUGHT EXCEPTION:', err.message);
@@ -32,9 +34,11 @@ async function startServer() {
     
     await initializeRateLimits();
     await cleanExpiredRateLimits();
+    await cleanPasswordRecoveries();
     await sequelize.query('DELETE FROM campaign_application_uploads WHERE expires_at<=now()');
 
     const cleanupTimer = setInterval(() => {
+      cleanPasswordRecoveries().catch(()=>console.warn('[password-recovery.cleanup] unavailable'));
       sequelize.query('DELETE FROM campaign_application_uploads WHERE expires_at<=now()').catch(()=>{});
       cleanExpiredRateLimits().catch(error => {
         console.error('Nettoyage des limites :', error.message);
@@ -42,6 +46,25 @@ async function startServer() {
     }, 15 * 60 * 1000);
 
     cleanupTimer.unref();
+    const reconcileTimer=setInterval(()=>{
+      require('./src/services/paymentProviders/campayReconciliation').sweep()
+        .catch(error=>console.warn('[campay.reconcile]',error.original?.code||error.code||'unavailable'));
+    },30000);
+    reconcileTimer.unref();
+    let withdrawalSweep=false;
+    const withdrawalTimer=setInterval(async()=>{
+      if(withdrawalSweep)return;
+      withdrawalSweep=true;
+      try{
+        const results=await Promise.allSettled([
+          require('./src/services/withdrawalProcessing').sweep(),
+          require('./src/services/withdrawalReview').notify(),
+          require('./src/services/financialClaims').notify()
+        ]);
+        if(results.some(task=>task.status==='rejected'))console.warn('[withdrawal.queue] unavailable');
+      }finally{withdrawalSweep=false;}
+    },30000);
+    withdrawalTimer.unref();
 
     const server = app.listen(PORT, () => {
       console.log(`🚀 Serveur sur http://localhost:${PORT}`);

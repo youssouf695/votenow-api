@@ -29,7 +29,12 @@ test('versioned 5 percent is included in selection and requires accounting',asyn
   '../config/database':{},'../models/Wallet':{},'../models':{},'./kpayOperations':{},
   './kpayClient':{},'../config/kpay':{getConfig:()=>({mode:'production'})},
   './votenowFees':{cardTopupTariff:async()=>{if(!ready)throw new Error('accounting missing');return {id:'2',rate_bps:500}}},
-  './paymentProviders/manager':{select:async params=>{selected=params.amount;return {network:'ORANGE_CMR',rail:'orange_money'}}},
+  './paymentProviders/manager':{select:async params=>{
+   assert.equal(params.amount,1000);
+   assert.equal(params.customerFees,500);
+   selected=params.amount+Math.round(params.amount*params.customerFees/10000);
+   return {network:'ORANGE_CMR',rail:'orange_money',customer_fee_fcfa:50,customer_fee_bps:500};
+  }},
  },{WALLET_TOPUP_FEES_ENABLED:'true'});
  await assert.rejects(wallet.quote(1000,'699111222'),/accounting missing/);
  assert.equal(selected,undefined);

@@ -2,6 +2,8 @@ const assert=require('node:assert/strict');
 const crypto=require('node:crypto');
 const {Client}=require('pg');
 const migrate=require('./migrate-wallet-card');
+const {readFileSync}=require('node:fs');
+const {join}=require('node:path');
 
 async function check(client) {
  const sql=async (statement,bind)=>(await client.query(statement,bind)).rows;
@@ -10,12 +12,16 @@ async function check(client) {
  try {
   await sql(`CREATE SCHEMA ${schema}; SET LOCAL search_path TO ${schema}; SET LOCAL statement_timeout='15s'`);
   await sql(`
-    CREATE TABLE users(id uuid PRIMARY KEY,email text,full_name text,is_verified boolean,auth_version integer);
+    CREATE TABLE users(id uuid PRIMARY KEY,email text,full_name text,is_verified boolean,auth_version integer,role text DEFAULT 'organizer',balance_fcfa integer DEFAULT 0);
     CREATE TABLE wallet_accounts(id uuid PRIMARY KEY,user_id uuid UNIQUE REFERENCES users(id),balance_fcfa integer);
-    CREATE TABLE wallet_entries(id uuid PRIMARY KEY,wallet_id uuid REFERENCES wallet_accounts(id),source_kind text);
+    CREATE TABLE wallet_entries(id uuid PRIMARY KEY,wallet_id uuid REFERENCES wallet_accounts(id),source_kind text CHECK(source_kind IN ('topup','vote','refund')), source_id uuid, amount_delta integer);
+    CREATE TABLE payments(id uuid PRIMARY KEY,wallet_user_id uuid,method text,status text,amount_fcfa integer);
+    CREATE FUNCTION vn_book_post(text,uuid,uuid,text,uuid,bigint,jsonb) RETURNS void LANGUAGE sql AS 'SELECT';
+
   `);
   await migrate(sql);
   await migrate(sql);
+  await sql(readFileSync(join(__dirname,'card-completion.sql'),'utf8'));
   for(const name of ['CARD_NUMBER_KEY','CARD_LOOKUP_KEY','CARD_PIN_PEPPER','CARD_OTP_KEY'])process.env[name]=crypto.randomBytes(32).toString('hex');
   process.env.WALLET_CARD_IDENTITY_ENABLED='true';
   const mock=(name,exports)=>{const id=require.resolve(name);require.cache[id]={id,loaded:true,exports};};
@@ -32,9 +38,9 @@ async function check(client) {
   const service=require('../src/services/walletCard');
   const secrets=require('../src/services/cardSecrets');
   const [user,admin,wallet,history]=Array.from({length:4},crypto.randomUUID);
-  await sql("INSERT INTO users VALUES($1,'wallet@example.invalid','Test Card',true,0),($2,'admin@example.invalid','Admin',true,0)",[user,admin]);
+  await sql("INSERT INTO users(id,email,full_name,is_verified,auth_version) VALUES($1,'wallet@example.invalid','Test Card',true,0),($2,'admin@example.invalid','Admin',true,0)",[user,admin]);
   await sql('INSERT INTO wallet_accounts VALUES($1,$2,1250)',[wallet,user]);
-  await sql("INSERT INTO wallet_entries VALUES($1,$2,'vote')",[history,wallet]);
+  await sql("INSERT INTO wallet_entries(id,wallet_id,source_kind) VALUES($1,$2,'vote')",[history,wallet]);
   const session='synthetic-session';
   const input={pin:'082745',confirm_pin:'082745'};
   const issue=async action=>{
@@ -50,7 +56,7 @@ async function check(client) {
   assert.equal((await sql('SELECT balance_fcfa FROM wallet_accounts WHERE id=$1',[wallet]))[0].balance_fcfa,1250);
   assert.equal((await sql('SELECT count(*)::int n FROM wallet_entries'))[0].n,1);
   await sql('SAVEPOINT active_guard');
-  await assert.rejects(sql("INSERT INTO wallet_entries VALUES($1,$2,'vote')",[crypto.randomUUID(),wallet]),/authorization required/);
+  await assert.rejects(sql("INSERT INTO wallet_entries(id,wallet_id,source_kind) VALUES($1,$2,'vote')",[crypto.randomUUID(),wallet]),/authorization required/);
   await sql('ROLLBACK TO SAVEPOINT active_guard');
   const [stored]=await sql('SELECT * FROM wallet_cards');
   assert.match(stored.pin_hash,/^\$argon2id\$/);
@@ -80,9 +86,9 @@ async function check(client) {
   assert.equal((await sql("SELECT count(*)::int n FROM wallet_card_events WHERE action='admin_block' AND actor_id=$1",[admin]))[0].n,1);
   await assert.rejects(service.issue(user,session,'reissue','fr'),/CARD_RATE_LIMIT/);
   await sql('SAVEPOINT old_writer');
-  await assert.rejects(sql("INSERT INTO wallet_entries VALUES($1,$2,'vote')",[crypto.randomUUID(),wallet]),/authorization required/);
+  await assert.rejects(sql("INSERT INTO wallet_entries(id,wallet_id,source_kind) VALUES($1,$2,'vote')",[crypto.randomUUID(),wallet]),/authorization required/);
   await sql('ROLLBACK TO SAVEPOINT old_writer');
-  await sql("INSERT INTO wallet_entries VALUES($1,$2,'topup')",[crypto.randomUUID(),wallet]);
+  await sql("INSERT INTO wallet_entries(id,wallet_id,source_kind) VALUES($1,$2,'topup')",[crypto.randomUUID(),wallet]);
   await service.admin(admin,user,'release','Verified review completed');
   assert.equal((await service.state(user)).card.status,'holder_blocked');
   await sql("UPDATE wallet_card_limits SET until_at=now() WHERE user_id=$1 AND scope='send'",[user]);

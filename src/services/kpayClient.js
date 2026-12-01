@@ -33,6 +33,7 @@ module.exports = {
   me: () => request('GET', '/api/v1/payments/me'),
   balance: () => request('GET', '/api/v1/payments/balance'),
   availability: () => request('GET', '/api/v1/payments/availability', undefined, 3500),
+  refund: (id,data) => request('POST', `/api/v1/payments/${encodeURIComponent(id)}/refund`,data),
   getPayment: providerId => request('GET', `/api/v1/payments/${encodeURIComponent(providerId)}`),
   pricelist,
 };

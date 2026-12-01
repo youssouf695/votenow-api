@@ -1,0 +1,8 @@
+# Mission 31.1C — Migration du socle comptable
+
+- **Régularisation effectuée.** 25 dépôts et une recharge production ont été relus auprès de KPay, confirmés en échec et passés à `FAILED` par le rapprochement existant. Vérification par opération après mise à jour. Aucun vote ni crédit portefeuille associé. Deux dépôts sandbox résiduels sont passés à `CANCELLED` côté opération et `failed` côté paiement, avec références et historique conservés. Aucune suppression.
+- **Export privé vérifié.** Archive logique du schéma `public` et de ses données à `/tmp/vn311c/public-2026-11-26T21-41-28-308Z.dump`, mode `0600`. Catalogue et extraction du schéma et des données vérifiés avec `pg_restore`. Aucune restauration exécutée.
+- **Positions vérifiées après régularisation.** Disponible organisateur **27 680 FCFA**, intégralement historique et non provisionné. Réserves **0 FCFA**. Solde Card **350 FCFA**. Aucun écart du journal portefeuille et aucune opération non terminale au contrôle. Aucun financement prestataire constitué.
+- **Migration en attente de la fenêtre d’arrêt.** Aucun objet comptable n’a encore été installé. Le propriétaire doit confirmer l’arrêt de l’API et des workers ou crons financiers sur Render ainsi que des autres écrivains sur la base partagée, puis transmettre le SHA actif, le rôle PostgreSQL applicatif et le taux Mobile Money en vigueur. Un relevé sans transaction concurrente à un instant donné ne confirme pas l’arrêt des écrivains. La migration et les contrôles postérieurs restent à exécuter avec le [lanceur préparé](../../scripts/prepare-financial-cutover.js).
+
+Aucun paiement réel, push ou déploiement. Aucune migration d’identité Card ni activation des trois fonctionnalités.

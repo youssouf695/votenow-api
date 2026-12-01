@@ -1,8 +1,10 @@
+const {publicationFailure,publicationMessage}=require('../services/organizerContracts');
 const { Event, Candidate, User, CampaignCategory } = require('../models');
 const sequelize = require('../config/database'); // ✅ import direct
 const { validationResult } = require('express-validator');
 const { Op } = require('sequelize');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
+const commissionService = require('../services/campaignCommission');
 
 
 // ==================== UTILITAIRE ====================
@@ -40,6 +42,7 @@ exports.createEvent = async (req, res) => {
       slug = `${generateSlug(title)}-${count++}`;
     }
 
+    const inheritedCommission = await commissionService.resolve(req.user.id);
     const event = await Event.create({
       organizer_id:    req.user.id,
       title,
@@ -50,7 +53,8 @@ exports.createEvent = async (req, res) => {
       site_config: req.body.site_config ? require('../services/campaignSettings').settings(req.body.site_config) : null,
       vote_price_fcfa: price,
       votes_per_payment: votes_per_payment || 1,
-      commission_rate: 15.00,
+      commission_rate: inheritedCommission.commission_rate,
+      commission_rate_override: null,
       max_candidates:  max_candidates  || null,
       allow_anonymous: allow_anonymous !== undefined ? allow_anonymous : true,
       show_results:    show_results    !== undefined ? show_results    : true,
@@ -317,7 +321,8 @@ exports.publishEvent = async (req, res) => {
     res.json({ message: 'Événement publié avec succès', event });
 
   } catch (error) {
-    console.error('Erreur publishEvent:', error.message);
+if(publicationFailure(error)) return res.status(409).json({code:'CONTRACT_REQUIRED',error:publicationMessage});
+        console.error('Erreur publishEvent:', error.message);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Opération de campagne indisponible' });
   }
 };
@@ -345,6 +350,7 @@ exports.closeEvent = async (req, res) => {
     res.json({ message: 'Événement clôturé', event });
 
   } catch (error) {
+    if(publicationFailure(error)) return res.status(409).json({code:'CONTRACT_REQUIRED',error:publicationMessage});
     console.error('Erreur closeEvent:', error.message);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Opération de campagne indisponible' });
   }

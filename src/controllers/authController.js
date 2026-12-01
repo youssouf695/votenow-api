@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const db = require('../config/database');
 const { User, LoginVerification } = require('../models');
 const { sendVerificationEmail } = require('../services/email');
 const {emailLanguage}=require('../templates/transactionalEmail');
@@ -96,8 +97,13 @@ exports.requestLoginCode = async (req, res) => {
     const email = user.email;
     const code = generateCode();
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-    await LoginVerification.update({used:true},{where:{email,used:false}});
-    const verification = await LoginVerification.create({ email, code, expires_at: expiresAt });
+    const verification = await db.transaction(async transaction=>{
+      const current=await User.findByPk(user.id,{transaction,lock:transaction.LOCK.UPDATE});
+      if(!current||current.auth_version!==user.auth_version||current.email!==email||current.password_hash!==user.password_hash)return null;
+      await LoginVerification.update({used:true},{where:{email,used:false},transaction});
+      return LoginVerification.create({email,code,expires_at:expiresAt},{transaction,logging:false});
+    });
+    if(!verification)return res.status(401).json({error:'Identifiant ou mot de passe incorrect'});
 
     try {
       await sendVerificationEmail(email, code, user.full_name,{kind:'login',language:emailLanguage(req)});

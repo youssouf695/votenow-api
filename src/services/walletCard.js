@@ -10,7 +10,7 @@ const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.Que
 const one=async (...args)=>(await read(...args))[0];
 const enabled=async transaction=>{
  if(!flag())return false;
- const state=await one(`SELECT to_regclass('wallet_cards') IS NOT NULL AND EXISTS (
+ const state=await one(`SELECT to_regclass('wallet_card_policy') IS NOT NULL AND EXISTS (
    SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('wallet_entries')
    AND tgname='wallet_card_guard_legacy_vote' AND tgenabled IN ('O','A')
  ) AS ready`,[],transaction);
@@ -20,6 +20,7 @@ async function requireReady() {
  if(!await enabled())throw fail('CARD_UNAVAILABLE',503);
  secrets.checkConfiguration();
 }
+const policy=transaction=>one('SELECT pin_attempts,pin_window_seconds,otp_attempts,transfer_min,transfer_max FROM wallet_card_policy WHERE singleton',[],transaction);
 const view=card=>card?{status:card.status,last_four:card.number_suffix}:null;
 async function state(userId) {
  if(!await enabled())return {enabled:false};
@@ -29,7 +30,7 @@ async function state(userId) {
 }
 async function forWallet(walletId,transaction) {
  const {installed}=await one("SELECT to_regclass('wallet_cards') IS NOT NULL AS installed",[],transaction);
- return installed?one('SELECT status FROM wallet_cards WHERE wallet_id=$1',[walletId],transaction):null;
+ return installed?one('SELECT id,status,version FROM wallet_cards WHERE wallet_id=$1',[walletId],transaction):null;
 }
 async function lockOwner(userId,transaction) {
  const user=await one('SELECT id,email,full_name,is_verified,auth_version FROM users WHERE id=$1 FOR UPDATE',[userId],transaction);
@@ -61,8 +62,8 @@ async function issue(userId,session,action,language) {
  await requireReady();
  if(!actions.has(action))throw fail('CARD_INVALID_ACTION');
  const result=await db.transaction(async transaction=>{
-  const user=await lockOwner(userId,transaction);
   await lockWallet(userId,transaction);
+  const user=await lockOwner(userId,transaction);
   const previous=await one('SELECT sent_at FROM wallet_card_challenges WHERE user_id=$1 AND action=$2',[userId,action],transaction);
   if((previous&&now()-+new Date(previous.sent_at)<30000)||await count(userId,'send',3600,transaction)>5)return null;
   const code=codes.generate(),id=crypto.randomUUID();
@@ -83,7 +84,7 @@ async function proof(user,session,action,input,transaction) {
  const row=await one(`SELECT id,digest,attempts FROM wallet_card_challenges
    WHERE user_id=$1 AND action=$2 AND consumed_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`,[user.id,action],transaction);
  if(!row||row.id!==input.challenge_id)return 'CARD_CODE_INVALID';
- if(row.attempts>=5)return 'CARD_RATE_LIMIT';
+ if(row.attempts>=(await policy(transaction)).otp_attempts)return 'CARD_RATE_LIMIT';
  if(!secrets.equal(row.digest,challengeHash(user,session,action,row.id,input.code))){
   await read('UPDATE wallet_card_challenges SET attempts=attempts+1 WHERE id=$1',[row.id],transaction);
   return 'CARD_CODE_INVALID';
@@ -109,8 +110,8 @@ async function operate(userId,session,action,input) {
  for(let attempt=0;attempt<5;attempt++){
   try {
    const result=await db.transaction(async transaction=>{
-    const user=await lockOwner(userId,transaction);
     const wallet=await lockWallet(userId,transaction);
+    const user=await lockOwner(userId,transaction);
     let card=await lockedCard(wallet.id,transaction);
     if(action==='activate'?card:!card)throw fail('CARD_STATE_CHANGED',409);
     if(action==='activate'&&!await enabled(transaction))throw fail('CARD_UNAVAILABLE',503);
@@ -120,7 +121,8 @@ async function operate(userId,session,action,input) {
      if(invalid)return {error:invalid};
     }
     if(['change_pin','reactivate','reissue'].includes(action)){
-     if(await count(userId,'pin',900,transaction)>5)return {error:'CARD_RATE_LIMIT'};
+     const settings=await policy(transaction);
+     if(await count(userId,'pin',settings.pin_window_seconds,transaction)>settings.pin_attempts)return {error:'CARD_RATE_LIMIT'};
      if(!await secrets.verifyPin(card.pin_hash,input.current_pin))return {error:'CARD_PIN_WRONG'};
     }
     if(action==='reveal'){
@@ -165,4 +167,4 @@ async function admin(actorId,userId,action,reason) {
   return {card:view(changed)};
  });
 }
-module.exports={state,forWallet,issue,operate,admin};
+module.exports={state,forWallet,issue,operate,admin,requireReady,enabled,policy,count};

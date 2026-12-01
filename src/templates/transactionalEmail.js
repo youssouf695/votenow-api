@@ -5,6 +5,7 @@ const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 
 const copy = {
   fr: {
+    passwordRecovery: ['Votre code de récupération VoteNow', 'Réinitialisez votre mot de passe', 'Saisissez ce code sur la page de récupération de VoteNow.'],
     login: ['Votre code de connexion VoteNow', 'Confirmez votre connexion', 'Saisissez ce code sur la page de connexion pour accéder à votre compte.'],
     registration: ['Votre code d’inscription VoteNow', 'Terminez votre inscription', 'Saisissez ce code sur VoteNow pour confirmer votre adresse et créer votre compte.'],
     verification: ['Vérifiez votre adresse email VoteNow', 'Confirmez votre adresse email', 'Saisissez ce code sur VoteNow pour vérifier votre adresse email.'],
@@ -20,6 +21,7 @@ const copy = {
     powered: 'Propulsé par CorporateTS',
   },
   en: {
+    passwordRecovery: ['Your VoteNow recovery code', 'Reset your password', 'Enter this code on the VoteNow password recovery page.'],
     login: ['Your VoteNow sign-in code', 'Confirm your sign-in', 'Enter this code on the sign-in page to access your account.'],
     registration: ['Your VoteNow registration code', 'Finish signing up', 'Enter this code on VoteNow to confirm your email address and create your account.'],
     verification: ['Verify your VoteNow email address', 'Confirm your email address', 'Enter this code on VoteNow to verify your email address.'],
@@ -40,9 +42,12 @@ function emailLanguage(req) {
   return req.acceptsLanguages?.('fr', 'en') === 'en' ? 'en' : 'fr';
 }
 
-function renderOtpEmail({ kind, language = 'fr', name, code, beneficiary }) {
+function renderOtpEmail({ kind, language = 'fr', name, code, beneficiary, expiryMinutes }) {
   const lang = language === 'en' ? 'en' : 'fr';
   const labels = copy[lang];
+  const expiry = expiryMinutes==null ? labels.expiry : lang==='en'
+    ? 'This code expires in '+expiryMinutes+' '+(expiryMinutes===1?'minute.':'minutes.')
+    : 'Ce code expire dans '+expiryMinutes+' '+(expiryMinutes===1?'minute.':'minutes.');
   const [subject, title, instruction] = labels[kind];
   const greeting = labels.greeting(name);
   const recipient = beneficiary ? [
@@ -52,7 +57,7 @@ function renderOtpEmail({ kind, language = 'fr', name, code, beneficiary }) {
   const notes = [labels.safety, ...(beneficiary ? [labels.withdrawalSafety] : [])];
   const textContent = [
     'VoteNow', title, greeting, instruction, recipient.join('\n'),
-    `${labels.label}\n${code}\n${labels.expiry}`,
+    `${labels.label}\n${code}\n${expiry}`,
     notes.join('\n'), labels.signature, labels.powered,
   ].filter(Boolean).join('\n\n');
   const htmlContent = `<!doctype html>
@@ -74,7 +79,7 @@ ${recipient.length ? `<p style="margin:0 0 16px;padding:10px;background-color:#f
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f5edd5"><tr><td align="center" style="padding:14px 8px;border:1px solid #dfc986;color:#17243b;">
 <p style="margin:0;font-size:14px;font-weight:bold;">${escapeHtml(labels.label)}</p>
 <p dir="ltr" style="margin:4px 0;font-family:Consolas,'Courier New',monospace;font-size:34px;line-height:1.2;font-weight:bold;">${escapeHtml(code)}</p>
-<p style="margin:0;font-size:14px;">${escapeHtml(labels.expiry)}</p>
+<p style="margin:0;font-size:14px;">${escapeHtml(expiry)}</p>
 </td></tr></table>
 ${notes.map(note => `<p style="margin:14px 0 0;color:#465369;font-size:14px;">${escapeHtml(note)}</p>`).join('')}
 <p style="margin:16px 0 0;font-weight:bold;">${escapeHtml(labels.signature)}</p>

@@ -16,6 +16,8 @@ const voteLimit=(scope,limit)=>rateLimit({scope,limit,seconds:60,identify:req=>r
 router.post('/quote', voteLimit('mobile-vote-quote',90), [
   body('event_id').isUUID(),
   body('candidate_id').isUUID(),
+  body('rail').optional().isIn(['mtn_momo','orange_money']),
+  body('voter_phone').optional().isString().isLength({max:32}),
   body('votes_count').if((_,{req})=>req.body.nominal_budget_fcfa===undefined).isInt({ min: 1, max: MAX_MOBILE_VOTES }),
   body('nominal_budget_fcfa').optional().isInt({min:1,max:MAX_MOBILE_AMOUNT})
 ], paymentController.quoteVote);

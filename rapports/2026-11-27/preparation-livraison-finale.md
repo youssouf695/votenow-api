@@ -1,0 +1,45 @@
+# Mission 31.5 — Préparation de la livraison VoteNow
+
+## Version candidate
+
+- **API**. Le HEAD local et Render sont à `318370d` (« paiement improve »). Le delta local contient le lanceur d’activation progressive et ses contrôles, la validation des multiples de 500 FCFA à la recharge et le correctif de démarrage du limiteur. Le commit Render contient déjà le journal de réservation et le rapprochement compatibles avec les déclencheurs cibles. Il tente toutefois du DDL au démarrage et accepte encore d’anciens montants de recharge. La candidate saute le DDL si le limiteur est déjà installé. Les anciennes habitudes de correction directe du solde et les finalisations sandbox doivent être écartées de la base partagée pour préserver les écritures.
+- **Frontend**. Base locale `bb2a0ff`, avec le formulaire de recharge et le nouvel ordre de l’accueil. Build de production réussi, 39 pages statiques générées. L’avertissement Next.js sur `middleware` reste non bloquant.
+- **API démarrage**. Les lectures de démarrage et la connexion PostgreSQL ont réussi. Écoute et nettoyages simulés. Les deux objets du limiteur sont présents. Le socle comptable reste privé et `votenow_app` n’existe pas encore.
+- **Taux Mobile Money**. Le code déployé utilise `VOTENOW_KPAY_VOTE_FEE_BPS`, ou **500 points de base (5 %)** si la variable est absente, tant que le catalogue VoteNow est hors de `public`. Cinq snapshots production contiennent 500, dont le plus récent du 25 novembre. Le devis public Render a expiré. Le propriétaire doit vérifier l’absence de surcharge dans **Environment** avant de figer 500 à l’ouverture. Si une autre valeur est configurée, relever et conserver cette valeur à la bascule.
+- Aucun secret ou export privé dans la sélection de livraison. Examiner `git diff --cached --name-only` dans chaque dépôt. Ajouter explicitement les scripts comptables, le rôle préparé, `src/middleware/rateLimit.js`, le service portefeuille et sa vérification ciblée côté API. Ajouter `app/page.js` et `app/dashboard/wallet/page.js` côté frontend. Les rapports et le backlog peuvent former un commit documentaire séparé. Exclure `.env*` privés, archives, `.next`, dépendances et fichiers temporaires. Figer et noter les deux SHA avant publication. Aucun push, déploiement, changement de rôle ni activation dans cette mission.
+
+## Configuration de livraison
+
+Le backend lit **exclusivement** `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` et `DB_SSL`. `DATABASE_URL` est ignorée par le code actuel. Sur le pooler Supabase partagé, saisir `DB_USER=votenow_app.<référence projet>`. Le rôle PostgreSQL reste `votenow_app`. Utiliser l’hôte de la boîte **Connect**, le port de session `5432` et `DB_SSL=true`. Le mot de passe dédié reste dans le gestionnaire de secrets. [Connexion Supabase](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
+| Emplacement | Variable et valeur attendue |
+|---|---|
+| Render API | `NODE_ENV=production`. Node 22 via `NODE_VERSION` si nécessaire. Build `npm ci`, start `npm start`. Laisser Render fournir `PORT`. |
+| Render API, connexion | Renseigner les six `DB_*` ci-dessus. Garder la même base distante. `DATABASE_URL` ne nécessite aucun changement pour cette livraison. |
+| Render API, URLs | `APP_URL` égale l’origine publique de l’API, `CLIENT_URL` celle du frontend, sans chemin final. Conserver la valeur de `TRUST_PROXY_HOPS` validée pour le chemin réseau actuel. |
+| Render API, bascule | `WITHDRAWAL_VOTENOW_PAYS_ENABLED=false`, `WALLET_TOPUP_FEES_ENABLED=false`, `WALLET_CARD_IDENTITY_ENABLED=false`. `VOTENOW_KPAY_VOTE_FEE_BPS=500` si le contrôle Render confirme le taux. |
+| Render API, KPay | `KPAY_MODE=production`, `KPAY_SANDBOX_VOTES_ENABLED=false`, `KPAY_LOCAL_LIVE_VOTES_ENABLED=false`. Conserver les valeurs actuelles de `PAYMENT_PROVIDER_MANAGER_ENABLED`, `KPAY_PAYOUT_PRICING_CONFIRMED` et `KPAY_PAYOUT_ROUNDING`. Le manager reste à `false` s’il est absent, l’arrondi vaut `exact` par défaut. `KPAY_PAYOUT_EXACT_NET_RAILS` reste vide ou absent jusqu’à certification. |
+| Render API, secrets existants | Conserver `JWT_SECRET`, `KPAY_API_KEY`, `KPAY_SECRET_KEY`, `KPAY_WEBHOOK_SECRET`, `BREVO_API_KEY` et `BREVO_SENDER`, et les réglages existants `JWT_EXPIRE`, `WITHDRAWAL_OTP_SECRET`, Cloudinary, analytics ou WhatsApp utilisés. Aucun secret Card requis. |
+| Hébergeur frontend, au build | `API_ORIGIN=https://votenow-api.onrender.com` ou l’origine API de production validée. `NEXT_PUBLIC_SITE_URL` ou `SITE_URL` doit indiquer l’origine publique du site. Conserver `NEXT_PUBLIC_APP_NAME` et les paramètres Cloudinary publics existants. `NEXT_PUBLIC_API_URL` ne pilote pas le proxy. |
+
+## Ordre exact après autorisation
+
+1. **Codex et propriétaire.** Après approbation, préparer et publier les commits sélectionnés sur les branches retenues. Laisser le déploiement automatique désactivé. Avec la connexion propriétaire et `psql -X -f scripts/prepare-runtime-role.sql`, créer le rôle dédié et ses droits métier, puis saisir son secret au prompt privé. Vérifier la connexion au pooler et les lectures avec le nouveau rôle. Les droits comptables seront ajoutés par l’activation. Aucune modification du rôle historique.
+2. **Propriétaire sur Render.** Saisir les variables, choisir **Save only**, puis **Manual Deploy → Deploy a specific commit** avec le SHA compatible. Faire ce déploiement **avant la suspension** pour pouvoir reprendre directement ce SHA. Contrôler le démarrage et le SHA actif. Garder les trois flags à false. La réservation d’un retrait reste indisponible jusqu’à l’installation publique du journal. [Déploiements manuels Render](https://render.com/docs/deploys) · [Enregistrement des variables Render](https://render.com/changelog/specify-deploy-behavior-when-modifying-environment-variables)
+3. **Propriétaire sur Render, puis Codex.** **Suspendre le service API** une fois le SHA compatible actif et validé. Suspendre aussi les écrivains de développement et scripts externes connectés à la même base. Aucun worker/cron VoteNow distinct n’a été identifié. Vérifier le drainage, le point de restauration et l’inventaire privé des opérations non terminales avec leurs références. La courte redélivrance KPay ne couvre pas la fenêtre. Conserver les références pour le rapprochement authentifié, sans réinitier les paiements. [Suspension et reprise Render](https://render.com/changelog/suspend-and-resume-services-in-bulk-from-the-render-dashboard) · [Redélivrance KPay](https://kpay.site/documentation/webhooks)
+4. **Codex, pendant la suspension.** Exécuter sous connexion propriétaire, avec le taux confirmé et les trois flags explicitement désactivés :
+
+   ```sh
+   NODE_ENV=production FINANCIAL_RUNTIME_ROLE=votenow_app \
+   VOTENOW_KPAY_VOTE_FEE_BPS=500 WITHDRAWAL_VOTENOW_PAYS_ENABLED=false \
+   WALLET_TOPUP_FEES_ENABLED=false WALLET_CARD_IDENTITY_ENABLED=false \
+   node scripts/prepare-financial-cutover.js --activate
+
+   psql -X -v ON_ERROR_STOP=1 -f scripts/check-financial-cutover.sql
+   ```
+
+   Remplacer 500 si la valeur Render vérifiée diffère. Comparer les positions avec le relevé de coupure, vérifier les déclencheurs, les ACL, l’équilibre des écritures et l’enveloppe vide. Vérifier que le rôle applicatif lit le grand livre et ne peut ni alimenter ni modifier le financement.
+5. **Propriétaire sur Render.** **Rétablir le service API après validation des contrôles SQL**, sur le SHA compatible déjà préparé. Vérifier dans Deploys et Logs le SHA, le démarrage et les flags. **Codex** consulte les statuts KPay des opérations capturées et applique uniquement les confirmations authentifiées via le rapprochement existant, après autorisation. Vérifier les états et l’absence de doublons. Garder les résultats incertains sur leurs références existantes.
+6. **Propriétaire.** Déployer le SHA frontend après validation de l’API. Contrôler accueil, pages publiques, connexion, parcours organisateur et admin, ainsi que les devis et historiques. Le retrait standard `recipient_pays_v2` déduit les frais du montant demandé pour calculer le net reçu. Vérifier que le devis affiche frais et net et que le retrait n’est pas annoncé gratuit. Après validation du grand livre et du tarif de recharge effectif, effectuer un changement distinct vers `WALLET_TOPUP_FEES_ENABLED=true` et vérifier le devis de recharge sans initier de paiement. Laisser le retrait sponsorisé et l’identité Card désactivés. [Recharge](finalisation-frais-recharge.md) · [Retraits](finalisation-retraits-sans-frais.md)
+
+**Échec.** Avant activation, conserver le schéma passif et rétablir uniquement un backend vérifié avec les trois flags à false. Si l’activation échoue, ses écritures et son DDL sont annulés par transaction. Après activation, suspendre l’API en cas d’incohérence, garder le journal et les références et corriger sous rapprochement. Reprendre uniquement un SHA compatible avec le schéma et le rôle dédié. Un rollback frontend reste possible si ses contrats correspondent à l’API en service. Reporter l’activation des frais tant que les contrôles n’aboutissent pas.

@@ -40,7 +40,8 @@ const User = sequelize.define('User', {
   balance_fcfa: {
     type: DataTypes.INTEGER,
     defaultValue: 0
-  }
+  },
+  commission_rate_override: { type: DataTypes.DECIMAL(5, 2), allowNull: true, validate: { min: 0, max: 50 } }
 }, {
   tableName: 'users',
 });

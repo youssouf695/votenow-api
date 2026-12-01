@@ -6,10 +6,14 @@ const select=(sql,replacements={},transaction)=>db.query(sql,{replacements,type:
 const base=`WITH records AS (
  SELECT 'vote'::text AS type,p.id,p.status::text,p.amount_fcfa AS amount,NULL::integer AS fee,p.net_to_organizer AS net,p.commission_amount AS commission,p.votes_count AS expected_votes,p.event_id,p.candidate_id,p.wallet_user_id AS user_id,p.method::text,p.voter_phone AS phone,p.voter_name AS name,p.provider_ref AS local_reference,p.created_at,p.updated_at
  FROM payments p
- UNION ALL SELECT 'topup',t.id,t.status,t.gross_fcfa,NULL::integer,t.amount_fcfa,0,0,NULL::uuid,NULL::uuid,w.user_id,CASE t.provider WHEN 'ORANGE_CMR' THEN 'orange_money' WHEN 'MTN_MOMO_CMR' THEN 'mtn_momo' ELSE t.provider END,t.phone,NULL::text,NULL::text,t.created_at,t.updated_at FROM wallet_topups t JOIN wallet_accounts w ON w.id=t.wallet_id
+ UNION ALL SELECT 'topup',t.id,t.status,t.gross_fcfa,t.gross_fcfa-t.amount_fcfa,t.amount_fcfa,0,0,NULL::uuid,NULL::uuid,w.user_id,CASE t.provider WHEN 'ORANGE_CMR' THEN 'orange_money' WHEN 'MTN_MOMO_CMR' THEN 'mtn_momo' ELSE t.provider END,t.phone,NULL::text,NULL::text,t.created_at,t.updated_at FROM wallet_topups t JOIN wallet_accounts w ON w.id=t.wallet_id
  UNION ALL SELECT 'withdrawal',w.id,w.status::text,w.amount_fcfa,w.fee_fcfa,w.net_fcfa,0,0,w.event_id,NULL::uuid,w.organizer_id,w.method::text,w.destination_phone,w.destination_name,w.transaction_ref,w.created_at,w.updated_at FROM withdrawals w
 ), enriched AS (
  SELECT r.*,e.title AS campaign,e.organizer_id,c.name AS candidate,u.full_name AS account_name,
+ CASE WHEN o.id IS NOT NULL THEN coalesce(o.pricing_snapshot#>>'{provider_selection,provider_code}','kpay') END AS provider_code,
+ CASE WHEN r.type='vote' AND r.method='votenow_card' THEN 0
+      WHEN r.type='vote' AND o.pricing_snapshot->>'votenow_payment_fee_fcfa' ~ '^[0-9]{1,9}$'
+        THEN (o.pricing_snapshot->>'votenow_payment_fee_fcfa')::integer ELSE r.fee END AS customer_fee,
  o.id AS operation_id,o.status AS provider_status,o.environment,o.expected_amount AS provider_amount,o.provider_id,o.provider_reference,o.external_id,o.provider_fee,o.provider_net,o.error_code,o.last_event,
  COALESCE(v.quantity,0)::integer AS credited_votes,COALESCE(v.bad_votes,0)::integer AS inconsistent_votes,
  COALESCE(we.credited,0)::integer AS wallet_credit,COALESCE(we.entries,0)::integer AS wallet_entries,
@@ -40,14 +44,16 @@ function filters(q){
  const values={},clauses=['true'];
  for(const key of ['event_id','candidate_id','user_id'])if(q[key]){if(!uuid(q[key]))throw fail('Identifiant de filtre invalide');values[key]=q[key];clauses.push(`${key}=:${key}`)}
  for(const [key,allowed] of [['type',['vote','topup','withdrawal']],['status',['pending','success','failed','refunded','processing','done','rejected','cancelled']],['method',['mtn_momo','orange_money','votenow_card','card','bank']],['environment',['sandbox','production']]])if(q[key]){if(!allowed.includes(q[key]))throw fail('Filtre invalide');values[key]=q[key];clauses.push(`${key}=:${key}`)}
+ if(q.provider_code){if(typeof q.provider_code!=='string'||!/^[a-z0-9_-]{1,40}$/.test(q.provider_code))throw fail('Prestataire invalide');values.provider_code=q.provider_code;clauses.push('provider_code=:provider_code')}
  for(const key of ['from','to'])if(q[key]){if(typeof q[key]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(q[key])||!Number.isFinite(Date.parse(q[key]))||new Date(q[key]).toISOString().slice(0,10)!==q[key])throw fail('Date invalide');values[key]=q[key];clauses.push(key==='from'?`created_at>=CAST(:from AS date)`:`created_at<CAST(:to AS date)+INTERVAL '1 day'`)}
  if(values.from&&values.to&&values.from>values.to)throw fail('Période invalide');
  if(q.reference){if(typeof q.reference!=='string'||q.reference.length>150)throw fail('Référence invalide');values.reference='%'+q.reference.trim().replace(/[\\%_]/g,'\\$&')+'%';clauses.push(`(id::text ILIKE :reference OR provider_reference ILIKE :reference OR external_id ILIKE :reference OR provider_id ILIKE :reference OR local_reference ILIKE :reference)`)}
+ if(q.attention==='true')clauses.push("provider_status IN ('RECONCILIATION','AWAITING_DETAILS','UNKNOWN')");
  if(q.anomaly==='true')clauses.push('cardinality(anomalies)>0');else if(q.anomaly&&q.anomaly!=='false')throw fail('Filtre anomalie invalide');
  const page=Number(q.page||1),limit=Number(q.limit||25);if(!Number.isInteger(page)||page<1||page>100000||!Number.isInteger(limit)||limit<1||limit>100)throw fail('Pagination invalide');
  return {values,where:clauses.join(' AND '),page,limit};
 }
-const columns=`type,id,status,amount,fee,net,commission,expected_votes,credited_votes,wallet_credit,wallet_entries,wallet_debit,event_id,candidate_id,user_id,account_name,campaign,candidate,method,created_at,updated_at,operation_id,provider_status,provider_amount,provider_id,provider_reference,external_id,local_reference,provider_fee,provider_net,environment,error_code,notifications,rejected_notifications,anomalies`;
+const columns=`type,id,status,amount,customer_fee AS fee,net,commission,expected_votes,credited_votes,wallet_credit,wallet_entries,wallet_debit,event_id,candidate_id,user_id,account_name,campaign,candidate,method,created_at,updated_at,operation_id,provider_code,provider_status,provider_amount,provider_id,provider_reference,external_id,local_reference,provider_fee,provider_net,environment,error_code,notifications,rejected_notifications,anomalies`;
 async function list(q){
  const {values,where,page,limit}=filters(q);
  const [summary]=await select(`${base} SELECT count(*)::integer AS total,count(*) FILTER(WHERE cardinality(anomalies)>0)::integer AS flagged,count(*) FILTER(WHERE status IN ('pending','processing'))::integer AS pending,COALESCE(sum(amount) FILTER(WHERE type='vote' AND status='success'),0)::text AS paid_votes,COALESCE(sum(net) FILTER(WHERE type='topup' AND status='success'),0)::text AS credited_topups,COALESCE(sum(net) FILTER(WHERE type='withdrawal' AND status='done'),0)::text AS paid_withdrawals FROM checked WHERE ${where}`,values);
@@ -88,26 +94,34 @@ async function recordReceipt(digest,event,outcome,count=true){
 }
 async function verify(actor,type,id,input){
  const motif=reason(input.reason),{transaction:record}=await detail(type,id);
- if(type==='withdrawal'&&record.operation_id&&!record.provider_id)throw fail('Référence KPay indisponible. Rapprochez la référence externe existante auprès de KPay.',409);
- if(!record.operation_id||!record.provider_id)throw fail('Aucune référence KPay consultable. Aucun nouvel encaissement ne sera lancé.',409);
- const {KpayOperation}=require('../models'),operation=await KpayOperation.findByPk(record.operation_id),{mode}=require('../config/kpay').getConfig();
- if(operation.environment!==mode)throw fail('Cette opération appartient à un autre environnement KPay.',409);
+ if(type==='withdrawal'&&record.operation_id&&!record.provider_id)throw fail('Référence prestataire indisponible. Vérifiez la référence externe existante auprès du prestataire.',409);
+ if(!record.operation_id||!record.provider_id)throw fail('Aucune référence prestataire consultable.',409);
+ const {KpayOperation}=require('../models'),operation=await KpayOperation.findByPk(record.operation_id);
+ const campay=operation?.pricing_snapshot?.provider_selection?.provider_code==='campay';
+ const mode=campay?require('./paymentProviders/runtime').environment():require('../config/kpay').getConfig().mode;
+ if(operation.environment!==mode)throw fail('Cette opération appartient à un autre environnement prestataire.',409);
  const correlation=crypto.randomUUID();await audit(actor,'VERIFY_REQUEST',type,id,motif,{correlation});
  try{
+  if(campay){
+   const applied=await require('./kpayOperations').reconcileCamPay(operation,operation.provider_id);
+   await audit(actor,'VERIFY_RESULT',type,id,motif,{correlation,provider_status:applied.status});
+   return {...await detail(type,id),verification:{provider_status:applied.status,applied:['FAILED','COMPLETED'].includes(applied.status)}};
+  }
   const response=await require('./kpayOperations').operationClient(operation).getPayment(operation.provider_id),data=response?.data?.payment??response?.payment??response?.data??response;
   const {normalizePhone}=require('./kpayAmounts');
   if(!data||data.id!==operation.provider_id||data.externalId!==operation.external_id||Number(data.amount)!==operation.expected_amount||data.currency!=='XAF'||(typeof data.isTest==='boolean'&&data.isTest!==(mode==='sandbox'))||(data.provider&&data.provider!==operation.request_payload.provider)||(data.phoneNumber&&normalizePhone(data.phoneNumber)!==operation.request_payload.phoneNumber))throw fail('Réponse KPay incohérente. Aucun crédit manuel effectué.',409);
   const suffix={COMPLETED:'completed',FAILED:'failed',CANCELLED:'cancelled'}[data.status];
   const applied=suffix&&await require('./kpayOperations').applyEvent({event:`${operation.kind==='PAYOUT'?'payout':'payment'}.${suffix}`,status:data.status,paymentId:data.id,externalId:data.externalId,amount:data.amount,currency:data.currency,reference:data.reference,isTest:data.isTest,provider:data.provider,phoneNumber:data.phoneNumber,feeAmount:data.feeAmount,netAmount:data.netAmount,failureReason:typeof data.failureReason==='string'?data.failureReason.slice(0,1000):null},false,true,operation.pricing_snapshot?.provider_selection?.provider_code||'kpay');
   await audit(actor,'VERIFY_RESULT',type,id,motif,{correlation,provider_status:typeof data.status==='string'?data.status.slice(0,32):'UNKNOWN'});
-  return {...await detail(type,id),verification:{provider_status:data.status,applied:operation.kind==='PAYOUT'?Boolean(applied&&applied.status===data.status):Boolean(suffix)}};
+  return {...await detail(type,id),verification:{provider_status:data.status,applied:Boolean(applied&&applied.status===data.status&&applied.error_code!=='REFUND_RESERVED')}};
  }catch(error){await audit(actor,'VERIFY_FAILED',type,id,motif,{correlation,code:error.status===409?'RESPONSE_MISMATCH':'PROVIDER_OR_LOCAL_UNAVAILABLE'});throw error.status?error:fail('Vérification temporairement indisponible. Consultez le journal.',503)}
 }
 async function options(q){
  const term=v=>typeof v==='string'?v.trim().slice(0,100):'';if(q.event_id&&!uuid(q.event_id))throw fail('Campagne invalide');
  const campaigns=await select('SELECT id,title FROM events WHERE title ILIKE :search ORDER BY created_at DESC LIMIT 100',{search:'%'+term(q.search)+'%'});
  const candidates=q.event_id?await select('SELECT id,name FROM candidates WHERE event_id=:id AND name ILIKE :search ORDER BY name LIMIT 100',{id:q.event_id,search:'%'+term(q.candidate_search)+'%'}):[];
- return {campaigns,candidates};
+ const providers=await select('SELECT code FROM payment_providers ORDER BY code');
+ return {campaigns,candidates,providers};
 }
 async function journal(q){const page=Number(q.page||1);if(!Number.isInteger(page)||page<1||page>100000)throw fail('Page invalide');return {actions:await select('SELECT * FROM transaction_admin_actions ORDER BY id DESC LIMIT 50 OFFSET :offset',{offset:(page-1)*50}),page}}
 module.exports={list,detail,account,restrict,verify,recordReceipt,options,journal,filters};

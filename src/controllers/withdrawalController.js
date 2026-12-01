@@ -2,13 +2,13 @@ const { Withdrawal, User, Event, WithdrawalBeneficiary, KpayOperation } = requir
 const sequelize = require('../config/database'); // ✅ import direct
 const { validationResult } = require('express-validator');
 const { Op } = require('sequelize');
+const review=require('../services/withdrawalReview');
 const sponsored = require('../services/sponsoredPayout');
 const { postWithdrawal } = require('../services/withdrawalJournal');
 
 
-async function withdrawalQuote(amount, method) {
-  if (sponsored.enabled()) return sponsored.quote(amount, method);
-  return require('../services/recipientPayout').recipientQuote({amount_fcfa:amount,method});
+async function withdrawalQuote(amount, beneficiary) {
+  return sponsored.quote(amount,beneficiary.method,null,beneficiary.phone);
 }
 
 function publicWithdrawal(row) {
@@ -33,7 +33,7 @@ exports.requestWithdrawal = async (req, res) => {
     }
     const selected=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
     if(!selected?.verified_at)throw Object.assign(new Error('Sélectionnez un bénéficiaire validé par email.'),{status:400});
-    const quote=await withdrawalQuote(amount,selected.method);
+    const quote=await withdrawalQuote(amount,selected);
     if((quote.policy===sponsored.POLICY || req.body.expected_policy!==undefined) && req.body.expected_policy!==quote.policy)throw Object.assign(new Error('La politique de retrait a changé. Vérifiez le nouveau devis.'),{status:409});
     if(!Number.isInteger(req.body.expected_fee)||!Number.isInteger(req.body.expected_net)||req.body.expected_fee!==quote.fee||req.body.expected_net!==quote.net)throw Object.assign(new Error('Le tarif a changé ou le récapitulatif manque. Vérifiez le montant reçu avant de confirmer.'),{status:409});
     const result = await sequelize.transaction(async transaction => {
@@ -56,12 +56,15 @@ exports.requestWithdrawal = async (req, res) => {
         const event = await Event.findOne({ where: { id: req.body.event_id, organizer_id: user.id }, transaction });
         if (!event) throw Object.assign(new Error('Événement non trouvé'), { status: 404 });
       }
+      const settings=await review.policy(transaction);
+      const processing_mode=review.mode(settings,amount);
       const withdrawal = await Withdrawal.create({ organizer_id: user.id, event_id: req.body.event_id || null,
-        fee_policy:quote.policy,fee_fcfa:quote.fee,net_fcfa:quote.net,pricing_snapshot:quote,
+        processing_mode,fee_policy:quote.policy,fee_fcfa:quote.fee,net_fcfa:quote.net,pricing_snapshot:quote,
         beneficiary_verified_at: beneficiary.verified_at,
         beneficiary_id: beneficiary.id, request_key: req.body.request_id, destination_name: beneficiary.full_name,
         amount_fcfa: amount, method, destination_phone: phone, status: 'pending' }, { transaction });
       const newBalance = await postWithdrawal(withdrawal, 'reserve', 'request', transaction);
+      if(processing_mode==='manual'&&settings.email_notifications)await review.enqueue(withdrawal.id,transaction);
       return { withdrawal, new_balance: newBalance };
     });
     return res.status(201).json({ message: 'Demande de retrait enregistrée', ...result, withdrawal:publicWithdrawal(result.withdrawal) });
@@ -102,8 +105,9 @@ exports.getMyWithdrawals = async (req, res) => {
       raw: true
     });
 
+    const decisions=await review.decisions(withdrawals.rows.map(row=>row.id));
     res.json({
-      withdrawals: withdrawals.rows.map(publicWithdrawal),
+      withdrawals: withdrawals.rows.map(row=>({...publicWithdrawal(row),review_decision:decisions.get(row.id)||null})),
       pagination: {
         total: withdrawals.count,
         page: parseInt(page),
@@ -145,7 +149,8 @@ exports.getWithdrawalDetails = async (req, res) => {
       return res.status(404).json({ error: 'Demande non trouvée' });
     }
 
-    res.json({ withdrawal:publicWithdrawal(withdrawal) });
+    const decisions=await review.decisions([withdrawal.id]);
+    res.json({ withdrawal:{...publicWithdrawal(withdrawal),review_decision:decisions.get(withdrawal.id)||null} });
 
   } catch (error) {
     console.error('Erreur getWithdrawalDetails:', error.message);
@@ -225,8 +230,8 @@ exports.quoteWithdrawal = async (req,res) => {
   if(typeof req.body.beneficiary_id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(req.body.beneficiary_id))throw Object.assign(new Error('Bénéficiaire invalide'),{status:400});
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
-  const quote=await withdrawalQuote(amount,beneficiary.method);
+  const quote=await withdrawalQuote(amount,beneficiary);
   if(quote.policy===sponsored.POLICY)await sponsored.checkFunding(quote);
-  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,fee_policy:quote.policy});
+  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:review.mode(await review.policy(),amount),fee_policy:quote.policy});
  }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Tarif de retrait temporairement indisponible'});}
 };

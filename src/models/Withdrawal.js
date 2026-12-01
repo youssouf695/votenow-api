@@ -12,6 +12,7 @@ const Withdrawal = sequelize.define('Withdrawal', {
     allowNull: false,
     references: { model: 'users', key: 'id' }
   },
+  processing_mode: {type:DataTypes.STRING,allowNull:true},
   fee_policy: { type: DataTypes.STRING(32), allowNull: true },
   fee_fcfa: { type: DataTypes.INTEGER, allowNull: true },
   net_fcfa: { type: DataTypes.INTEGER, allowNull: true },

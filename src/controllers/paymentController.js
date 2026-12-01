@@ -80,7 +80,11 @@ exports.quoteVote = async (req,res) => {
     try {
         const {unitPrice,price}=await votePrice(req.body,undefined,MAX_MOBILE_VOTES);
         const mode=kpayVoteMode();
-        const quote=quoteBreakdown(unitPrice,price,mobileMethod,await mobileVoteTariff());
+        const tariff=await mobileVoteTariff();
+        const provider=mode&&req.body.voter_phone&&process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true'
+            ? await selectVoteProvider(mode==='sandbox'?'sandbox':'production',price.gross,normalizePhone(req.body.voter_phone),req.body.rail||null,tariff?.rate_bps??Number(process.env.VOTENOW_KPAY_VOTE_FEE_BPS??500))
+            : null;
+        const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider?.rate==null?tariff:{...tariff,rate_bps:provider.rate});
         return res.set('Cache-Control','no-store').json({
             ...quote,
             budget_fcfa:req.body.nominal_budget_fcfa===undefined?price.gross:Number(req.body.nominal_budget_fcfa),
@@ -93,13 +97,14 @@ exports.quoteVote = async (req,res) => {
     }
 };
 
-async function selectVoteProvider(environment,amount,phone,selectedRail) {
+async function selectVoteProvider(environment,amount,phone,selectedRail,customerFees=null) {
     if (process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true') {
         const quote=await require('../services/paymentProviders/manager').select({
-            environment,direction:'deposit',amount,phone,rail:selectedRail
+            environment,direction:'deposit',amount,phone,rail:selectedRail,customerFees
         });
-        return {network:quote.network,rail:quote.rail,snapshot:{
-            provider_selection:quote.provider_selection,tariff_terms:quote.tariff_terms
+        return {network:quote.network,rail:quote.rail,rate:quote.customer_fee_bps,snapshot:{
+            provider_selection:quote.provider_selection,tariff_terms:quote.tariff_terms,
+            ...(quote.provider_cost_estimate_fcfa===null?{}:{provider_cost_estimate_fcfa:quote.provider_cost_estimate_fcfa})
         }};
     }
     const detected=await kpay.predictProvider(phone);
@@ -174,21 +179,26 @@ exports.initiatePayment = async (req, res) => {
             throw Object.assign(failure(message,409),{code});
         }
         const selection={event_id,candidate_id,votes_count:quantity,nominal_budget_fcfa:req.body.nominal_budget_fcfa};
-        const verifyQuote=async ({unitPrice,price},transaction)=>{
-            const quote=quoteBreakdown(unitPrice,price,mobileMethod,await mobileVoteTariff(transaction));
+        const initial=await votePrice(selection,undefined,MAX_MOBILE_VOTES);
+        const tariff=await mobileVoteTariff();
+        const base=quoteBreakdown(initial.unitPrice,initial.price,mobileMethod,tariff);
+        const managed=process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true';
+        const provider=await selectVoteProvider(environment,managed?initial.price.gross:base.requested_amount_fcfa,
+            phone,req.body.rail||null,managed?base.votenow_payment_fee_bps:null);
+        const verifyQuote=({unitPrice,price},currentTariff)=>{
+            const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider.rate==null?currentTariff:{...currentTariff,rate_bps:provider.rate});
             if (quote.requested_amount_fcfa!==quotedAmount || price.count!==quantity) {
                 throw Object.assign(failure('Le prix a changé. Actualisez le devis avant de confirmer.',409),{code:'VOTE_QUOTE_CHANGED'});
             }
             return quote;
         };
-        await verifyQuote(await votePrice(selection,undefined,MAX_MOBILE_VOTES));
-        const provider=await selectVoteProvider(environment,quotedAmount,phone,req.body.rail||null);
+        verifyQuote(initial,tariff);
         const paymentId=randomUUID();
-        const externalId=`vn-v-${paymentId}`;
+        const externalId=provider.snapshot.provider_selection?.provider_code==='campay'?randomUUID():`vn-v-${paymentId}`;
         try {
             operation=await sequelize.transaction(async transaction=>{
                 const current=await votePrice(selection,transaction,MAX_MOBILE_VOTES);
-                const quote=await verifyQuote(current,transaction);
+                const quote=verifyQuote(current,await mobileVoteTariff(transaction));
                 const {price}=current;
                 await Payment.create({
                     id:paymentId,event_id,candidate_id,voter_phone:phone,

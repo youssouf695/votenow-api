@@ -1,8 +1,9 @@
+const {publicationFailure,publicationMessage}=require('../services/organizerContracts');
 const { User, Event, Payment, Withdrawal, Vote, Candidate, Commission, KpayOperation } = require('../models');
 const sequelize = require('../config/database'); // ✅ import direct
 const { Op } = require('sequelize');
 const { validationResult } = require('express-validator');
-const { postWithdrawal } = require('../services/withdrawalJournal');
+const review = require('../services/withdrawalReview');
 const { changeLocked: changeCommissionLocked } = require('../services/campaignCommission');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 
@@ -88,13 +89,17 @@ exports.getUsers = async (req, res) => {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-    const { page = 1, limit = 20, role, search, verified } = req.query;
+    const { page = 1, limit = 20, role, search, verified, suspended } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
     const where = {};
     if (role)                     where.role        = role;
     if (verified !== undefined)   where.is_verified = verified === 'true';
 
+    if (suspended==='true'||suspended==='false') {
+      where[Op.and]=sequelize.literal(`${suspended==='false'?'NOT ':''}EXISTS
+        (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended)`);
+    }
     if (search) {
       where[Op.or] = [
         { email:     { [Op.iLike]: `%${search}%` } },
@@ -105,7 +110,8 @@ exports.getUsers = async (req, res) => {
 
     const users = await User.findAndCountAll({
       where,
-      attributes: { exclude: ['password_hash'] },
+      attributes: { exclude: ['password_hash'], include:[[sequelize.literal(
+        '(EXISTS (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended))'),'suspended']] },
       order: [['created_at', 'DESC'], ['id', 'DESC']],
       limit: parseInt(limit),
       offset
@@ -153,32 +159,22 @@ exports.getUserDetails = async (req, res) => {
       return res.status(404).json({ error: 'Utilisateur non trouvé' });
     }
 
-    // ✅ Sous-requête sûre — pas de SQL literal avec variable utilisateur
-    const userEvents = await Event.findAll({
-      where: { organizer_id: userId },
-      attributes: ['id'],
-      raw: true
-    });
-    const eventIds = userEvents.map(e => e.id);
-
-    const [totalEvents, totalCollected, totalWithdrawn] = await Promise.all([
-      Event.count({ where: { organizer_id: userId } }),
-      eventIds.length > 0
-        ? Payment.sum('amount_fcfa', {
-            where: { event_id: { [Op.in]: eventIds }, status: 'success' }
-          })
-        : 0,
-      Withdrawal.sum('amount_fcfa', {
-        where: { organizer_id: userId, status: 'done' }
-      })
-    ]);
-
+    const [totals] = await sequelize.query(`
+      SELECT
+       (SELECT count(*) FROM events WHERE organizer_id=$1) AS total_events,
+       coalesce(sum(p.amount_fcfa),0) AS total_collected,
+       coalesce(sum(p.net_to_organizer),0) AS organizer_revenue,
+       coalesce(sum(p.commission_amount),0) AS commissions,
+       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE organizer_id=$1 AND status='done') AS total_withdrawn,
+       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE organizer_id=$1 AND status IN ('pending','processing')) AS reserved,
+       (SELECT balance_fcfa FROM wallet_accounts WHERE user_id=$1) AS card_balance
+      FROM payments p JOIN events e ON e.id=p.event_id WHERE e.organizer_id=$1 AND p.status='success'
+    `,{bind:[userId],type:sequelize.QueryTypes.SELECT});
     res.json({
       user,
       stats: {
-        total_events:    totalEvents,
-        total_collected: totalCollected  || 0,
-        total_withdrawn: totalWithdrawn  || 0,
+        ...totals,
+        total_events: Number(totals.total_events),
         current_balance: user.balance_fcfa
       }
     });
@@ -357,7 +353,16 @@ exports.getEventDetails = async (req, res) => {
       include: [{ model: User, as: 'organizer', attributes: ['id', 'full_name', 'email'] }]
     });
     if (!event) return res.status(404).json({ error: 'Campagne introuvable' });
-    return res.set('Cache-Control', 'no-store').json({ event });
+    const bind=[event.id], options={bind,type:sequelize.QueryTypes.SELECT};
+    const [[finance],candidates,contracts]=await Promise.all([
+      sequelize.query(`SELECT coalesce(sum(net_to_organizer),0) AS organizer_revenue,
+        coalesce(sum(commission_amount),0) AS commissions FROM payments WHERE event_id=$1 AND status='success'`,options),
+      sequelize.query(`SELECT id,name,number,vote_count,is_active,count(*) OVER() AS total FROM candidates
+        WHERE event_id=$1 ORDER BY vote_count DESC,number NULLS LAST,id LIMIT 25 OFFSET $2`,
+        {...options,bind:[event.id,(Math.max(1,Math.min(10000,parseInt(req.query.candidate_page,10)||1))-1)*25]}),
+      sequelize.query(`SELECT id,title,version,status FROM organizer_contracts WHERE event_id=$1 ORDER BY version DESC LIMIT 20`,options)
+    ]);
+    return res.set('Cache-Control','no-store').json({event,finance,candidates,contracts});
   } catch (error) {
     console.error('Erreur détail campagne admin', { code: error.original?.code });
     return res.status(503).json({ error: 'Campagne temporairement indisponible' });
@@ -397,7 +402,8 @@ exports.updateEvent = async (req, res) => {
     });
     return res.json({ message: 'Événement mis à jour', event });
   } catch (error) {
-    if (error.status) return res.status(error.status).json({error:error.message});
+if(publicationFailure(error)) return res.status(409).json({code:'CONTRACT_REQUIRED',error:publicationMessage});
+        if (error.status) return res.status(error.status).json({error:error.message});
     console.error('Erreur admin updateEvent:', error.message);
     return res.status(500).json({ error: error.message });
   }
@@ -407,11 +413,25 @@ exports.updateEvent = async (req, res) => {
 
 exports.getWithdrawals = async (req, res) => {
   try {
-    const { page = 1, limit = 20, status } = req.query;
+    if (!validationResult(req).isEmpty()) return res.status(400).json({error:'Filtres invalides.'});
+    const { page = 1, limit = 20, status, search, provider_code, decision_only } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
     const where = {};
     if (status) where.status = status;
+    if(decision_only==='true')where.processing_mode={[Op.or]:[null,'manual']};
+    if (search?.trim()){
+      const pattern='%'+search.trim().replace(/[\\%_]/g,'\\$&')+'%';
+      where[Op.or]=['destination_name','destination_phone','transaction_ref','$organizer.full_name$','$organizer.email$'].map(field=>
+        ({[field]:{[Op.iLike]:pattern}}));
+      const term=sequelize.escape(pattern);
+      where[Op.or].push(sequelize.literal(`EXISTS (SELECT 1 FROM kpay_operations op
+        WHERE op.kind='PAYOUT' AND op.domain_id="Withdrawal".id
+        AND (op.provider_reference ILIKE ${term} OR op.external_id ILIKE ${term}))`));
+    }
+    if(provider_code) where[Op.and]=sequelize.literal(`EXISTS (SELECT 1 FROM kpay_operations op
+      WHERE op.kind='PAYOUT' AND op.domain_id="Withdrawal".id
+      AND coalesce(op.pricing_snapshot#>>'{provider_selection,provider_code}','kpay')=${sequelize.escape(provider_code)})`);
 
     const withdrawals = await Withdrawal.findAndCountAll({
       where,
@@ -434,9 +454,10 @@ exports.getWithdrawals = async (req, res) => {
     });
 
     const withdrawalIds = withdrawals.rows.map(row => row.id);
-    const [stats, operations] = await Promise.all([Withdrawal.findAll({
+    const [stats, operations, providers] = await Promise.all([Withdrawal.findAll({
       attributes: [
         'status',
+        [sequelize.literal("COUNT(*) FILTER (WHERE processing_mode IS DISTINCT FROM 'automatic')"),'decision_count'],
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'],
         [sequelize.fn('SUM',   sequelize.col('amount_fcfa')),   'total']
       ],
@@ -444,22 +465,25 @@ exports.getWithdrawals = async (req, res) => {
       raw: true
     }), withdrawalIds.length ? KpayOperation.findAll({
       where: { kind: 'PAYOUT', domain_id: { [Op.in]: withdrawalIds } },
-      attributes: ['domain_id', 'status', 'provider_reference'],
+      attributes: ['domain_id', 'status', 'provider_reference', 'pricing_snapshot'],
       raw: true
-    }) : []]);
+    }) : [], sequelize.query('SELECT code FROM payment_providers ORDER BY code',{type:sequelize.QueryTypes.SELECT})]);
+    const decisions=await review.decisions(withdrawalIds,true);
     const operationsByWithdrawal = new Map(operations.map(operation => [operation.domain_id, operation]));
 
     res.json({
       total:       withdrawals.count,
       page:        parseInt(page),
       totalPages:  Math.ceil(withdrawals.count / parseInt(limit)),
+      providers,
       withdrawals: withdrawals.rows.map(row => {
         const operation = operationsByWithdrawal.get(row.id);
-        return { ...row.toJSON(), provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null };
+        return { ...row.toJSON(), review_decision:decisions.get(row.id)||null, provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null, provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null };
       }),
       stats: stats.reduce((acc, s) => {
         acc[s.status] = {
           count: parseInt(s.count),
+          decision_count:parseInt(s.decision_count),
           total: parseInt(s.total || 0)
         };
         return acc;
@@ -473,60 +497,15 @@ exports.getWithdrawals = async (req, res) => {
 };
 
 
-exports.processWithdrawal = async (req, res) => {
-  const { KpayOperation } = require('../models');
-  const { payoutQuote, dispatch, hash, failure } = require('../services/kpayOperations');
-  const { normalizePhone } = require('../services/kpayAmounts');
-  const { getConfig } = require('../config/kpay');
-  try {
-    const errors = validationResult(req);
-    if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-    const { action, rejection_reason } = req.body;
-    if (!['approve', 'reject'].includes(action)) throw failure('Action invalide');
-    const snapshot = await Withdrawal.findByPk(req.params.withdrawalId);
-    if (!snapshot) throw failure('Demande introuvable', 404);
-    if (action === 'approve' && snapshot.status === 'processing') {
-      const operation = await KpayOperation.findOne({ where: { kind: 'PAYOUT', domain_id: snapshot.id } });
-      if (!operation) throw failure('Opération KPay introuvable pour ce retrait.', 409);
-      if (operation.status === 'CREATED') await dispatch(operation.id);
-      const withdrawal = await Withdrawal.findByPk(snapshot.id);
-      return res.json({ message: withdrawal.status === 'done' ? 'Retrait confirmé.' : withdrawal.status === 'rejected' ? 'Transfert refusé. Montant restitué.' : 'Transfert déjà en cours de vérification.', withdrawal });
-    }
-    if (snapshot.status !== 'pending') throw failure('Demande déjà traitée', 409);
-    const config = action === 'approve' ? getConfig() : null;
-    const quote = action === 'approve' ? await payoutQuote(snapshot) : null;
-    const operationId = await sequelize.transaction(async transaction => {
-      const lock = { transaction, lock: transaction.LOCK.UPDATE };
-      if (action === 'reject') {
-        // Match organizer cancellation: lock the balance owner before the pending withdrawal.
-        await User.findByPk(snapshot.organizer_id, lock);
-      }
-      const withdrawal = action === 'reject'
-        ? await Withdrawal.findOne({ where: { id: snapshot.id, organizer_id: snapshot.organizer_id, status: 'pending' }, ...lock })
-        : await Withdrawal.findByPk(snapshot.id, lock);
-      if (withdrawal?.status !== 'pending') throw failure('Demande déjà traitée', 409);
-      if (withdrawal.amount_fcfa !== snapshot.amount_fcfa || withdrawal.method !== snapshot.method || withdrawal.destination_phone !== snapshot.destination_phone) throw failure('Demande modifiée. Actualisez.', 409);
-      if (action === 'reject') {
-        await postWithdrawal(withdrawal, 'release', 'admin_reject', transaction);
-        await withdrawal.update({ status: 'rejected', processed_by: req.user.id, processed_at: new Date(), rejection_reason: rejection_reason || 'Demande rejetée par l’administrateur' }, { transaction });
-        return null;
-      }
-      const externalId = `vn-w-${withdrawal.id}`;
-      const phone = normalizePhone(withdrawal.destination_phone);
-      const provider = quote.network || { mtn_momo: 'MTN_MOMO_CMR', orange_money: 'ORANGE_CMR' }[withdrawal.method];
-      const operation = await KpayOperation.create({ kind: 'PAYOUT', domain_id: withdrawal.id, request_key: withdrawal.id,
-        external_id: externalId, fingerprint: hash([withdrawal.id, withdrawal.amount_fcfa, phone, provider]),
-        environment: config.mode, status: 'CREATED', expected_amount: quote.gross, target_net: quote.policy === 'votenow_pays_v1' ? quote.net : withdrawal.amount_fcfa, pricing_snapshot: quote,
-        request_payload: { amount: quote.gross, provider, phoneNumber: phone, sourceCountry: 'CMR', externalId,
-          description: 'Reversement VoteNow', metadata: { withdrawalId: withdrawal.id } },
-      }, { transaction });
-      await withdrawal.update({ status: 'processing', processed_by: req.user.id, processed_at: new Date() }, { transaction });
-      return operation.id;
-    });
-    if (operationId) await dispatch(operationId);
-    const withdrawal = await Withdrawal.findByPk(snapshot.id);
-    return res.json({ message: action === 'reject' ? 'Demande rejetée. Montant restitué.' : withdrawal.status === 'done' ? 'Retrait confirmé.' : withdrawal.status === 'rejected' ? 'Transfert refusé. Montant restitué.' : 'Demande transmise. Confirmation en attente.', withdrawal });
-  } catch (error) { return res.status(error.status || 503).json({ error: error.status ? error.message : 'Traitement indisponible. Actualisez avant toute nouvelle action.' }); }
+exports.processWithdrawal = async (req,res)=>{
+  try{
+    const errors=validationResult(req);
+    if(!errors.isEmpty())return res.status(400).json({errors:errors.array()});
+    const {action,rejection_reason}=req.body;
+    res.json(await require('../services/withdrawalProcessing').processWithdrawal(req.params.withdrawalId,action,req.user,rejection_reason));
+  }catch(error){
+    res.status(error.status||503).json({error:error.status?error.message:'Traitement indisponible. Actualisez avant toute nouvelle action.'});
+  }
 };
 
 // ==================== STATISTIQUES GLOBALES ====================

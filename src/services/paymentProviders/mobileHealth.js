@@ -4,7 +4,7 @@ const {getConfig} = require('../../config/kpay');
 const networks = {mtn_momo: 'MTN_MOMO_CMR', orange_money: 'ORANGE_CMR'};
 const cached = new Map();
 
-function depositHealth(rail) {
+function networkHealth(rail,direction='deposit') {
   const mode = getConfig().mode;
   let entry = cached.get(mode);
   if (!entry || entry.expires <= Date.now()) {
@@ -18,9 +18,12 @@ function depositHealth(rail) {
   }
   return entry.result.then(providers => {
     const types = providers?.find(row => row?.provider === networks[rail])?.operationTypes;
-    const status = Array.isArray(types) ? types.find(row => row?.operationType === 'DEPOSIT')?.status : types?.DEPOSIT;
+    const operations=direction==='payout'?['PAYOUT','WITHDRAWAL']:['DEPOSIT'];
+    const status = Array.isArray(types) ? types.find(row => operations.includes(row?.operationType))?.status
+      : operations.map(kind=>types?.[kind]).find(Boolean);
     return ({OPERATIONAL:'available',DELAYED:'delayed',CLOSED:'unavailable'})[status] || 'unknown';
   });
 }
 
-module.exports = {networks,depositHealth};
+const depositHealth=rail=>networkHealth(rail);
+module.exports = {networks,depositHealth,networkHealth};

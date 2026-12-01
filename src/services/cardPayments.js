@@ -1,0 +1,74 @@
+const db = require('../config/database');
+const card = require('./walletCard');
+const secrets = require('./cardSecrets');
+const wallet = require('./wallet');
+const {WalletEntry} = require('../models/Wallet');
+const {isIP} = require('node:net');
+
+const failure = (code,status=400) => Object.assign(new Error(code),{code,status});
+const read = (sql,bind=[],transaction) => db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
+const one = async (...args) => (await read(...args))[0];
+let dummyHash;
+
+async function authorize(input,user) {
+  await card.requireReady();
+  if (typeof input.pin!=='string'||!/^\d{6}$/.test(input.pin)) throw failure('CARD_PIN_INVALID');
+  const number = typeof input.card_number==='string' && input.card_number.length<=24
+    ? input.card_number.replace(/ /g,'') : '';
+  const lookup = /^\d{16}$/.test(number) ? secrets.lookup(number) : null;
+  const match = await one(`SELECT c.id,c.pin_hash,c.version,c.status,u.id AS user_id,(u.is_verified AND NOT coalesce(r.suspended,false)) AS is_verified
+    FROM wallet_cards c JOIN wallet_accounts w ON w.id=c.wallet_id JOIN users u ON u.id=w.user_id
+    LEFT JOIN user_restrictions r ON r.user_id=u.id
+    WHERE ($1::uuid IS NOT NULL AND u.id=$1) OR ($1::uuid IS NULL AND c.number_lookup=$2)`,[user?.id||null,lookup]);
+  const settings = await card.policy();
+  const limited = match && await card.count(match.user_id,'pin',settings.pin_window_seconds)>settings.pin_attempts;
+  const hash = match && !limited ? match.pin_hash : await (dummyHash ||= secrets.hashPin('000000'));
+  if (!await secrets.verifyPin(hash,input.pin) || limited || !match?.is_verified || match.status!=='active')
+    throw failure('CARD_AUTH_FAILED',400);
+  return match;
+}
+
+async function vote(input,ip,user) {
+  const match = await authorize(input,user);
+  return wallet.spend(user||{id:match.user_id,is_verified:true},input,isIP(ip)?ip:null,match);
+}
+
+async function transferState(user) {
+  const owner = await one("SELECT balance_fcfa FROM users WHERE id=$1 AND role='organizer' AND is_verified",[user.id]);
+  if (!owner) throw failure('CARD_TRANSFER_FORBIDDEN',403);
+  const settings = await card.policy();
+  const history = await read('SELECT amount,created_at FROM wallet_internal_transfers WHERE organizer_id=$1 ORDER BY created_at DESC LIMIT 20',[user.id]);
+  return {available:owner.balance_fcfa,min:settings.transfer_min,max:settings.transfer_max,history};
+}
+
+async function transfer(user,input) {
+  const reference = wallet.uuid(input.request_id);
+  const amount = input.amount;
+  if (!Number.isSafeInteger(amount)||amount<1||input.confirmed!==true) throw failure('CARD_TRANSFER_INVALID');
+  return db.transaction(async transaction => {
+    const account = await wallet.account(user,transaction);
+    const owner = await one("SELECT balance_fcfa FROM users WHERE id=$1 AND role='organizer' AND is_verified FOR UPDATE",[user.id],transaction);
+    if (!owner) throw failure('CARD_TRANSFER_FORBIDDEN',403);
+    const prior = await one('SELECT organizer_id,amount,created_at FROM wallet_internal_transfers WHERE id=$1',[reference],transaction);
+    if (prior) {
+      if (prior.organizer_id!==user.id || prior.amount!==amount) throw failure('CARD_TRANSFER_CONFLICT',409);
+      return {amount,created_at:prior.created_at};
+    }
+    const [settings,book] = await Promise.all([
+      card.policy(transaction),
+      one(`SELECT EXISTS (SELECT FROM pg_trigger
+        WHERE tgrelid='wallet_entries'::regclass AND tgname='financial_book_card_transfer'
+          AND tgenabled IN ('O','A')) AS ready`,[],transaction)
+    ]);
+    if (!book.ready) throw failure('CARD_UNAVAILABLE',503);
+    if (amount<settings.transfer_min || amount>settings.transfer_max || amount>owner.balance_fcfa || Number(account.balance_fcfa)+amount>2147483647)
+      throw failure('CARD_TRANSFER_INVALID',422);
+    const receipt = await one(`INSERT INTO wallet_internal_transfers(id,organizer_id,wallet_id,amount)
+      VALUES($1,$2,$3,$4) RETURNING amount,created_at`,[reference,user.id,account.id,amount],transaction);
+    await WalletEntry.create({wallet_id:account.id,amount_delta:amount,balance_after:0,
+      source_kind:'internal_transfer',source_id:reference},{transaction});
+    return receipt;
+  });
+}
+
+module.exports = {vote,transfer,transferState};
