@@ -22,7 +22,7 @@ async function requireAccounting() {
   if (!row?.ready) throw unavailable();
 }
 
-async function quote(amount, rail, capabilityId, phone) {
+async function quote(amount, rail, capabilityId, phone, {operationId=null}={}) {
   if (!enabled()) throw unavailable();
   await requireAccounting();
   const manager=require('./paymentProviders/manager');
@@ -33,7 +33,7 @@ async function quote(amount, rail, capabilityId, phone) {
     phone,exactNet:true,accept:async (choice)=>{
       try{
         if(!capabilityId)await checkFunding({...choice,provider_fee:choice.fee}, null, false);
-        await checkTreasury(choice);
+        await checkTreasury(choice,operationId);
         return true;
       }catch(error){if(error.status===503){blocked.push(error);return false;}throw error;}
     }
@@ -67,11 +67,12 @@ function matches(withdrawal, quote) {
       .every(key => quote.tariff_terms?.[key] === original.tariff_terms?.[key]);
 }
 
-async function revalidate(withdrawal) {
+async function revalidate(withdrawal, operationId=null) {
   const frozen = withdrawal.pricing_snapshot;
   const capability = frozen?.provider_selection?.capability_id;
   if (!capability || !matches(withdrawal, frozen)) throw changed();
-  const current = await quote(withdrawal.amount_fcfa, withdrawal.method, capability, withdrawal.destination_phone);
+  const current = await quote(withdrawal.amount_fcfa, withdrawal.method, capability, withdrawal.destination_phone,
+    {operationId});
   if (!matches(withdrawal, current)) throw changed();
   return frozen;
 }

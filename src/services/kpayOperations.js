@@ -357,7 +357,7 @@ async function startProviderRequest(operation, transaction) {
         const selection=operation.pricing_snapshot.provider_selection;
         await sequelize.query('SELECT pg_advisory_xact_lock(hashtextextended(:account,0))',{replacements:{account:selection.account_id},transaction});
         try{await sponsored.checkTreasury(operation.pricing_snapshot,operation.id);}
-        catch(error){if(error.status===503)error.code='NO_PAYMENT_PROVIDER';throw error;}
+        catch(error){if(error.status===503){error.preSendCode=error.code||'PAYOUT_TREASURY_INSUFFICIENT';error.code='NO_PAYMENT_PROVIDER';}throw error;}
     }
     const selected = operationClient(operation);
     return operation.kind === 'PAYOUT'
@@ -367,7 +367,13 @@ async function startProviderRequest(operation, transaction) {
 
 async function dispatch(operationId,excludedCapability=null) {
     let organizerId;
-    const operation = await sequelize.transaction(async transaction => {
+    const markUnsentBlock=async error=>{
+        const candidate=error.preSendCode||error.code;
+        const code=typeof candidate==='string'&&/^[A-Z0-9_]{1,64}$/.test(candidate)?candidate:'PRE_SEND_BLOCKED';
+        await KpayOperation.update({error_code:code},{where:{id:operationId,status:'CREATED',started_at:null,provider_id:null}});
+    };
+    let operation;
+    try { operation = await sequelize.transaction(async transaction => {
         const row = await KpayOperation.findByPk(operationId, {transaction, lock: transaction.LOCK.UPDATE});
         if (!row || row.status !== 'CREATED') return null;
         if (row.kind === 'DEPOSIT') {
@@ -391,7 +397,7 @@ async function dispatch(operationId,excludedCapability=null) {
             const provider = row.pricing_snapshot?.network || {mtn_momo: 'MTN_MOMO_CMR', orange_money: 'ORANGE_CMR'}[withdrawal.method];
             if (withdrawal.fee_policy === sponsored.POLICY) {
                 await verifiedPayoutBeneficiary(withdrawal, transaction);
-                const frozen = await sponsored.revalidate(withdrawal);
+                const frozen = await sponsored.revalidate(withdrawal,row.id);
                 if (!sponsored.matches(withdrawal, row.pricing_snapshot) ||
                     row.expected_amount !== frozen.gross || row.target_net !== frozen.net ||
                     row.request_payload?.amount !== frozen.gross || row.request_payload?.provider !== frozen.network ||
@@ -432,9 +438,12 @@ async function dispatch(operationId,excludedCapability=null) {
                 await manager.assertDispatch(row,transaction);
             }
         }
-        await row.update({status: 'INITIATING', started_at: new Date()}, {transaction});
+        await row.update({status: 'INITIATING', started_at: new Date(),error_code:null}, {transaction});
         return row;
-    });
+    }); } catch(error) {
+        await markUnsentBlock(error).catch(()=>{});
+        throw error;
+    }
     if (!operation) return;
     let result;
     try {
@@ -450,12 +459,14 @@ async function dispatch(operationId,excludedCapability=null) {
             await require('./paymentProviders/runtime').record(selection,false).catch(()=>{});
         if(error.code==='PROVIDER_PRE_SEND'){
             await restoreUnsent(operation.id);
+            await markUnsentBlock({...error,preSendCode:error.preSendCode||'PROVIDER_AUTH_UNAVAILABLE'}).catch(()=>{});
             if(operation.kind!=='PAYOUT'&&!excludedCapability&&selection?.capability_id)
                 return dispatch(operationId,selection.capability_id);
             throw error;
         }
         if (error.code === 'NO_PAYMENT_PROVIDER') {
             await restoreUnsent(operation.id);
+            await markUnsentBlock(error).catch(()=>{});
             throw error;
         }
         console.error('[kpay.dispatch]', {

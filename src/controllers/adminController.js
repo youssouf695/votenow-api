@@ -465,7 +465,7 @@ exports.getWithdrawals = async (req, res) => {
       raw: true
     }), withdrawalIds.length ? KpayOperation.findAll({
       where: { kind: 'PAYOUT', domain_id: { [Op.in]: withdrawalIds } },
-      attributes: ['domain_id', 'status', 'provider_reference', 'pricing_snapshot'],
+      attributes: ['domain_id', 'status', 'provider_reference', 'started_at', 'error_code', 'pricing_snapshot'],
       raw: true
     }) : [], sequelize.query('SELECT code FROM payment_providers ORDER BY code',{type:sequelize.QueryTypes.SELECT})]);
     const decisions=await review.decisions(withdrawalIds,true);
@@ -478,7 +478,10 @@ exports.getWithdrawals = async (req, res) => {
       providers,
       withdrawals: withdrawals.rows.map(row => {
         const operation = operationsByWithdrawal.get(row.id);
-        return { ...row.toJSON(), review_decision:decisions.get(row.id)||null, provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null, provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null };
+        return { ...row.toJSON(), review_decision:decisions.get(row.id)||null,
+          provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null,
+          provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null,
+          provider_started_at:operation?.started_at??null,provider_error_code:operation?.error_code??null };
       }),
       stats: stats.reduce((acc, s) => {
         acc[s.status] = {
@@ -504,7 +507,8 @@ exports.processWithdrawal = async (req,res)=>{
     const {action,rejection_reason}=req.body;
     res.json(await require('../services/withdrawalProcessing').processWithdrawal(req.params.withdrawalId,action,req.user,rejection_reason));
   }catch(error){
-    res.status(error.status||503).json({error:error.status?error.message:'Traitement indisponible. Actualisez avant toute nouvelle action.'});
+    res.status(error.status||503).json({error:error.status?error.message:'Traitement indisponible. Actualisez avant toute nouvelle action.',
+      ...(typeof error.code==='string'&&/^[A-Z0-9_]{1,64}$/.test(error.code)?{code:error.code}:{})});
   }
 };
 
