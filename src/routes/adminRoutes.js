@@ -5,6 +5,8 @@ const { auth, authorize } = require('../middleware/auth');
 
 const router = express.Router();
 const campaignCommission = require('../controllers/campaignCommissionController');
+const adminWithdrawalController=require('../controllers/adminWithdrawalController');
+const {rateLimit}=require('../middleware/rateLimit');
 
 // Toutes les routes admin nécessitent authentification et rôle admin
 router.use(auth);
@@ -61,6 +63,14 @@ router.get('/users', [
 router.get('/users/:userId', [
   param('userId').isUUID()
 ], adminController.getUserDetails);
+router.get('/users/:userId/withdrawal-beneficiaries',[param('userId').isUUID()],adminWithdrawalController.organizerBeneficiaries);
+router.post('/users/:userId/withdrawals/authorization-code',[
+  param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),body('reason').isString().isLength({min:10,max:500})
+],rateLimit({scope:'admin-withdrawal-otp',limit:3,seconds:3600,identify:req=>req.user.id}),adminWithdrawalController.sendInitiationCode);
+router.post('/users/:userId/withdrawals',[
+  param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),
+  body('reason').isString().isLength({min:10,max:500}),body('authorization_id').isUUID(),body('otp_code').matches(/^\d{6}$/)
+],adminWithdrawalController.createForOrganizer);
 
 /**
  * @route   PUT /api/admin/users/:userId
@@ -145,6 +155,13 @@ router.post('/withdrawals/:withdrawalId/process', [
   body('action').isIn(['approve', 'reject']),
   body('rejection_reason').optional().isString()
 ], adminController.processWithdrawal);
+router.post('/withdrawals/:withdrawalId/manual-settlement',[
+ param('withdrawalId').isUUID(),body('amount_fcfa').isInt({min:1}),body('method').isIn(['cash','bank_transfer','external_mobile_money']),
+ body('external_reference').isString().isLength({min:4,max:200}),body('evidence_ref').isString().isLength({min:4,max:500}),body('reason').isString().isLength({min:10,max:500})
+],adminWithdrawalController.proposeManualSettlement);
+router.post('/withdrawals/manual-settlement/:settlementId/confirm',[
+ param('settlementId').isUUID(),body('action').isIn(['confirm','reject']),body('reason').optional().isString().isLength({min:10,max:500})
+],adminWithdrawalController.confirmManualSettlement);
 
 // ==================== STATISTIQUES ====================
 

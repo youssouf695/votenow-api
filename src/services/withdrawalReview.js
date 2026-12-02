@@ -37,7 +37,11 @@ async function notify(){
    UPDATE withdrawal_review_notifications n SET status='claimed' FROM picked p
    WHERE n.withdrawal_id=p.withdrawal_id AND n.recipient_id=p.recipient_id RETURNING n.*
   )
-  SELECT c.withdrawal_id,c.recipient_id,u.email,w.amount_fcfa,w.status='pending' AND u.role='admin'
+  SELECT c.withdrawal_id,c.recipient_id,u.email,w.amount_fcfa,
+    (w.status='processing' AND w.technical_block_code IN ('PAYOUT_TREASURY_INSUFFICIENT','PAYOUT_FEE_COVERAGE_INSUFFICIENT')) AS technical_block,
+    (w.status='pending' OR
+    (w.status='processing' AND EXISTS(SELECT 1 FROM kpay_operations o WHERE o.kind='PAYOUT' AND o.domain_id=w.id
+       AND o.status='CREATED' AND o.error_code IN ('PAYOUT_TREASURY_INSUFFICIENT','PAYOUT_FEE_COVERAGE_INSUFFICIENT')))) AND u.role='admin'
     AND NOT coalesce(r.suspended,false) AS eligible
   FROM claimed c JOIN users u ON u.id=c.recipient_id JOIN withdrawals w ON w.id=c.withdrawal_id
   LEFT JOIN user_restrictions r ON r.user_id=u.id`);
@@ -46,10 +50,11 @@ async function notify(){
   if(job.eligible){
    const amount=Number(job.amount_fcfa).toLocaleString('fr-FR');
    try{
-    await require('./email').sendTransactionalEmail(job.email,{
-     subject:'VoteNow — retrait à valider / Withdrawal awaiting approval',
-     textContent:`Une demande de ${amount} FCFA attend votre décision dans Administration > Retraits.\n\nA ${amount} FCFA withdrawal awaits your decision in Administration > Withdrawals.\n\nVoteNow`
-    });
+    await require('./email').sendTransactionalEmail(job.email,job.technical_block?{
+     subject:'VoteNow — retrait en attente de financement / Withdrawal awaiting funding',
+     textContent:`Un retrait automatique de ${amount} FCFA est réservé, mais attend une trésorerie prestataire ou une couverture de frais suffisante. Aucun transfert n’a été lancé. Consultez Administration > Retraits pour le motif et reprenez-le lorsque les conditions sont réunies.\n\nAn automatic ${amount} FCFA withdrawal is reserved but awaits provider liquidity or sufficient fee coverage. No transfer has been sent. Review Administration > Withdrawals and resume it when conditions are met.\n\nVoteNow`
+    }:{subject:'VoteNow — retrait à valider / Withdrawal awaiting approval',
+     textContent:`Une demande de ${amount} FCFA attend votre décision dans Administration > Retraits.\n\nA ${amount} FCFA withdrawal awaits your decision in Administration > Withdrawals.\n\nVoteNow`});
     status='sent';
    }catch{status='failed';}
   }

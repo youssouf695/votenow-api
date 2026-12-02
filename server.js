@@ -39,6 +39,7 @@ async function startServer() {
 
     const cleanupTimer = setInterval(() => {
       cleanPasswordRecoveries().catch(()=>console.warn('[password-recovery.cleanup] unavailable'));
+      sequelize.query('DELETE FROM withdrawal_authorizations WHERE expires_at < now() - interval \'1 day\'').catch(()=>{});
       sequelize.query('DELETE FROM campaign_application_uploads WHERE expires_at<=now()').catch(()=>{});
       cleanExpiredRateLimits().catch(error => {
         console.error('Nettoyage des limites :', error.message);

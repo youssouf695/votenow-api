@@ -22,7 +22,8 @@ CREATE TABLE financial_journal_entries (
     (kind = 'release' AND source = 'organizer_cancel') OR
     (kind = 'release' AND source = 'admin_reject' AND operation_id IS NULL) OR
     (kind = 'release' AND source = 'provider_failure' AND operation_id IS NOT NULL) OR
-    (kind = 'settle' AND source = 'provider_success' AND operation_id IS NOT NULL)
+    (kind = 'settle' AND source = 'provider_success' AND operation_id IS NOT NULL) OR
+    (kind = 'settle' AND source = 'admin_manual_settlement' AND operation_id IS NULL)
   )
 );
 
@@ -82,7 +83,7 @@ BEGIN
     credit_kind := 'reserved';
   ELSE
     IF item.status::text IS DISTINCT FROM (CASE NEW.source
-      WHEN 'organizer_cancel' THEN 'cancelled' WHEN 'provider_success' THEN 'done' ELSE 'rejected'
+      WHEN 'organizer_cancel' THEN 'cancelled' WHEN 'provider_success' THEN 'done' WHEN 'admin_manual_settlement' THEN 'done' ELSE 'rejected'
     END)::text THEN
       RAISE EXCEPTION 'Statut incompatible avec la clôture' USING ERRCODE = '23514';
     END IF;

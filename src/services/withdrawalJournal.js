@@ -18,7 +18,7 @@ async function accountId(organizerId, kind, transaction) {
   return account.id;
 }
 
-async function postWithdrawal(withdrawal, kind, source, transaction, operationId = null) {
+async function postWithdrawal(withdrawal, kind, source, transaction, operationId = null, feeKindOverride = null) {
   if (!transaction) throw new Error('Transaction financière requise');
   const {id, organizer_id: organizerId, amount_fcfa: amount} = withdrawal;
   const isReservation = kind === 'reserve';
@@ -59,7 +59,7 @@ async function postWithdrawal(withdrawal, kind, source, transaction, operationId
     {entry_id: entryId, side: 'debit', account_id: accounts[debit], amount_fcfa: amount},
     {entry_id: entryId, side: 'credit', account_id: accounts[credit], amount_fcfa: amount}
   ], {transaction});
-  if (withdrawal.fee_policy === sponsored.POLICY) await sponsored.postFee(withdrawal, kind, transaction, operationId);
+  if (withdrawal.fee_policy === sponsored.POLICY) await sponsored.postFee(withdrawal, feeKindOverride||kind, transaction, operationId);
   return newBalance;
 }
 

@@ -19,13 +19,16 @@ router.post('/beneficiaries/:id/verify',authorize('organizer'),verifyQuota,benef
 router.delete('/beneficiaries/:id',authorize('organizer'),beneficiary.remove);
 
 router.post('/quote',authorize('organizer'),rateLimit({scope:'withdrawal-quote',limit:30,seconds:60,identify:req=>req.user.id}),withdrawalController.quoteWithdrawal);
+router.post('/authorization-code',authorize('organizer'),rateLimit({scope:'withdrawal-otp',limit:3,seconds:3600,identify:req=>req.user.id}),withdrawalController.requestWithdrawalOtp);
 router.get('/limits',authorize('organizer'),withdrawalController.getWithdrawalLimits);
 
 // Routes pour organisateurs uniquement
 router.post('/', [
   body('amount').isInt({ min: 1 }).withMessage('Montant invalide'),
   body('beneficiary_id').isUUID().withMessage('Sélectionnez un bénéficiaire validé'),
-  body('request_id').isUUID().withMessage('Identifiant de demande requis'),
+  body('request_id').optional().isUUID(),
+  body('authorization_id').isUUID().withMessage('Confirmation OTP requise'),
+  body('otp_code').optional().matches(/^\d{6}$/).withMessage('Code OTP à six chiffres requis'),
 
   body('destination_account').optional().isString(),
   body('destination_name').optional().isString(),

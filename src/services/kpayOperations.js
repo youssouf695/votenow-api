@@ -353,11 +353,19 @@ async function startProviderRequest(operation, transaction) {
     if (managedOperation(operation)) {
         await require('./paymentProviders/manager').assertDispatch(operation,transaction);
     }
+    if(operation.kind==='PAYOUT'){
+        const [[manualPending]]=await sequelize.query("SELECT EXISTS(SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending') AS pending",
+          {replacements:{id:operation.domain_id},transaction});
+        if(manualPending?.pending)throw Object.assign(new Error('Un règlement manuel attend une validation indépendante.'),{status:409,code:'MANUAL_SETTLEMENT_PENDING'});
+    }
     if(operation.kind==='PAYOUT'&&operation.pricing_snapshot?.policy===sponsored.POLICY){
         const selection=operation.pricing_snapshot.provider_selection;
         await sequelize.query('SELECT pg_advisory_xact_lock(hashtextextended(:account,0))',{replacements:{account:selection.account_id},transaction});
-        try{await sponsored.checkTreasury(operation.pricing_snapshot,operation.id);}
-        catch(error){if(error.status===503){error.preSendCode=error.code||'PAYOUT_TREASURY_INSUFFICIENT';error.code='NO_PAYMENT_PROVIDER';}throw error;}
+        const withdrawal=await Withdrawal.findByPk(operation.domain_id,{transaction});
+        try{
+            await sponsored.checkFunding(operation.pricing_snapshot,transaction,true,withdrawal.id,withdrawal.id);
+            await sponsored.checkTreasury(operation.pricing_snapshot,operation.id);
+        }catch(error){if(error.status===503){error.preSendCode=error.code||'PAYOUT_TREASURY_INSUFFICIENT';error.code='NO_PAYMENT_PROVIDER';}throw error;}
     }
     const selected = operationClient(operation);
     return operation.kind === 'PAYOUT'
@@ -371,6 +379,11 @@ async function dispatch(operationId,excludedCapability=null) {
         const candidate=error.preSendCode||error.code;
         const code=typeof candidate==='string'&&/^[A-Z0-9_]{1,64}$/.test(candidate)?candidate:'PRE_SEND_BLOCKED';
         await KpayOperation.update({error_code:code},{where:{id:operationId,status:'CREATED',started_at:null,provider_id:null}});
+        const operation=await KpayOperation.findByPk(operationId,{attributes:['domain_id'],logging:false});
+        if(operation?.domain_id)await Withdrawal.update({technical_block_code:code},{where:{id:operation.domain_id,status:'processing'},logging:false});
+        if(['PAYOUT_TREASURY_INSUFFICIENT','PAYOUT_FEE_COVERAGE_INSUFFICIENT'].includes(code)){
+          try{const op=await KpayOperation.findByPk(operationId);const settings=await require('./withdrawalReview').policy();if(op?.domain_id&&settings.email_notifications)await require('./withdrawalReview').enqueue(op.domain_id);}catch{}
+        }
     };
     let operation;
     try { operation = await sequelize.transaction(async transaction => {
@@ -392,6 +405,10 @@ async function dispatch(operationId,excludedCapability=null) {
         if (row.kind === 'PAYOUT') {
             const withdrawal = await Withdrawal.findByPk(row.domain_id, {transaction, lock: transaction.LOCK.UPDATE});
             if (withdrawal?.status !== 'processing') throw failure('Ce retrait n’est plus en cours de traitement.', 409);
+            const manualPending=await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
+              {replacements:{id:withdrawal.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
+            if(manualPending.length)throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
+            await withdrawal.update({technical_block_code:null},{transaction});
             organizerId = withdrawal.organizer_id;
             if (await organizerSuspended(organizerId, transaction)) throw suspendedPayout();
             const provider = row.pricing_snapshot?.network || {mtn_momo: 'MTN_MOMO_CMR', orange_money: 'ORANGE_CMR'}[withdrawal.method];

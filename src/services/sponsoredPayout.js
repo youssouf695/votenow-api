@@ -17,7 +17,8 @@ async function requireAccounting() {
       AND to_regclass('payout_fee_reservations') IS NOT NULL
       AND to_regclass('financial_book') IS NOT NULL
       AND to_regclass('financial_funding_evidence') IS NOT NULL
-      AND to_regclass('payout_fee_commission_allocations') IS NOT NULL AS ready
+      AND to_regclass('payout_fee_commission_allocations') IS NOT NULL
+      AND to_regclass('payout_fee_commission_releases') IS NOT NULL AS ready
   `);
   if (!row?.ready) throw unavailable();
 }
@@ -30,18 +31,8 @@ async function quote(amount, rail, capabilityId, phone, {operationId=null}={}) {
   let route;
   try { route = await manager.select({
     environment: require('./paymentProviders/runtime').environment(),direction:'payout',amount,rail,capabilityId,
-    phone,exactNet:true,accept:async (choice)=>{
-      try{
-        if(!capabilityId)await checkFunding({...choice,provider_fee:choice.fee}, null, false);
-        await checkTreasury(choice,operationId);
-        return true;
-      }catch(error){if(error.status===503){blocked.push(error);return false;}throw error;}
-    }
+    phone,exactNet:true
   }); } catch(error) {
-    if(error.code==='NO_PAYMENT_PROVIDER'&&blocked.length){
-      if(blocked.some(item=>item.code==='PAYOUT_FEE_COVERAGE_INSUFFICIENT'))throw fundingUnavailable();
-      if(blocked.some(item=>item.code==='PAYOUT_TREASURY_INSUFFICIENT'))throw treasuryUnavailable();
-    }
     throw error;
   }
   const result = { ...route, amount, net: amount, fee: 0, provider_fee: route.fee,
@@ -77,13 +68,13 @@ async function revalidate(withdrawal, operationId=null) {
   return frozen;
 }
 
-async function checkFunding(quote, transaction, allocate=true, withdrawalId=null) {
+async function checkFunding(quote, transaction, allocate=true, withdrawalId=null, excludeWithdrawalId=null) {
   const account = quote.provider_selection.account_id;
   // Serialize all new reservations for this merchant account. The fee pool is
   // derived from reconciled ledger entries; it is never written as invented funding.
   if (transaction) await db.query('SELECT id FROM provider_accounts WHERE id=:account FOR UPDATE',
     {replacements:{account},transaction});
-  let [position] = await fundingPositions(transaction,account);
+  let [position] = await fundingPositions(transaction,account,excludeWithdrawalId);
   if (!position) throw fundingUnavailable();
   const gap = BigInt(quote.provider_fee) - BigInt(position.remaining);
   if (gap > 0n) {
@@ -96,12 +87,12 @@ async function checkFunding(quote, transaction, allocate=true, withdrawalId=null
       VALUES(:withdrawal,:account,:amount)`, {
       replacements:{withdrawal:withdrawalId,account,amount:gap.toString()},transaction
     });
-    [position] = await fundingPositions(transaction,account);
+    [position] = await fundingPositions(transaction,account,excludeWithdrawalId);
   }
   if (BigInt(position.remaining) < BigInt(quote.provider_fee)) throw fundingUnavailable();
 }
 
-async function fundingPositions(transaction, accountId=null) {
+async function fundingPositions(transaction, accountId=null,excludeWithdrawalId=null) {
   const [rows] = await db.query(`
     WITH accounts AS (
       SELECT a.id,a.provider_code,a.account_key,coalesce(f.funded_fcfa,0) AS funded
@@ -145,13 +136,16 @@ async function fundingPositions(transaction, accountId=null) {
           OR EXISTS(SELECT 1 FROM financial_book p WHERE p.kind='payout_cost' AND p.operation_id=r.operation_id
             AND p.provider_account_id=r.account_id))),0) AS unresolved_settled
       FROM payout_fee_reservations r LEFT JOIN kpay_operations o ON o.id=r.operation_id
-      WHERE :account IS NULL OR r.account_id=CAST(:account AS uuid)
+      WHERE (:account IS NULL OR r.account_id=CAST(:account AS uuid))
+        AND (:exclude_withdrawal IS NULL OR r.withdrawal_id<>CAST(:exclude_withdrawal AS uuid))
       GROUP BY r.account_id
     ), commission_pool AS (
       SELECT a.id AS account_id,
-        coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0) AS commission_allocated,
+        greatest(0,coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0)
+          -coalesce((SELECT sum(cr.amount_fcfa) FROM payout_fee_commission_releases cr WHERE cr.account_id=a.id),0)) AS commission_allocated,
         greatest(0,coalesce(commissions.total,0)
-          -coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0)) AS available
+          -coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0)
+          +coalesce((SELECT sum(cr.amount_fcfa) FROM payout_fee_commission_releases cr WHERE cr.account_id=a.id),0)) AS available
       FROM accounts a
       LEFT JOIN LATERAL (
         SELECT coalesce(-sum(v.amount) FILTER(WHERE v.account='commercial_commission'),0) AS total
@@ -177,7 +171,7 @@ async function fundingPositions(transaction, accountId=null) {
     LEFT JOIN payout_costs p ON p.account_id=a.id LEFT JOIN allocations x ON x.account_id=a.id
     LEFT JOIN commission_pool cp ON cp.account_id=a.id
     ORDER BY a.provider_code,a.account_key
-  `,{replacements:{account:accountId},transaction,logging:false});
+  `,{replacements:{account:accountId,exclude_withdrawal:excludeWithdrawalId},transaction,logging:false});
   return rows;
 }
 
@@ -227,7 +221,8 @@ async function postFee(withdrawal, kind, transaction, operationId) {
   if (!matches(withdrawal, quote)) throw changed();
   const replacements = { id: withdrawal.id, account: quote.provider_selection.account_id, fee: quote.provider_fee, operationId };
   if (kind === 'reserve') {
-    await checkFunding(quote, transaction, true, withdrawal.id);
+    // Organizer funds may be reserved before provider liquidity is available.
+    // Dispatch performs the real funding and treasury checks before any HTTP call.
     await db.query(`INSERT INTO payout_fee_reservations(withdrawal_id,account_id,fee_fcfa,state)
       VALUES (:id,:account,:fee,'reserved')`, { replacements, transaction });
     return;

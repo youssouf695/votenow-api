@@ -5,6 +5,8 @@ const { Op } = require('sequelize');
 const review=require('../services/withdrawalReview');
 const sponsored = require('../services/sponsoredPayout');
 const { postWithdrawal } = require('../services/withdrawalJournal');
+const authorization=require('../services/withdrawalAuthorization');
+const {emailLanguage}=require('../templates/transactionalEmail');
 
 
 async function withdrawalQuote(amount, beneficiary) {
@@ -26,7 +28,8 @@ exports.requestWithdrawal = async (req, res) => {
     if (amount < 1) return res.status(400).json({ error: 'Montant de retrait invalide.' });
     if (['destination_phone','destination_account','destination_name','bank_name'].some(key => req.body[key] !== undefined)) return res.status(400).json({ error: 'Choisissez un bénéficiaire enregistré ; les coordonnées libres ne sont plus acceptées.' });
     // A replay returns the same reservation without requiring a new tariff lookup.
-    const existing = await Withdrawal.findOne({where:{request_key:req.body.request_id}});
+    const requestId=req.body.authorization_id||req.body.request_id;
+    const existing = await Withdrawal.findOne({where:{request_key:requestId}});
     if(existing){
       if(existing.organizer_id!==req.user.id||existing.amount_fcfa!==amount||existing.beneficiary_id!==req.body.beneficiary_id||(existing.event_id||null)!==(req.body.event_id||null)) throw Object.assign(new Error('Cette référence correspond à une autre demande.'),{status:409});
       const user=await User.findByPk(req.user.id);return res.json({message:'Demande déjà enregistrée',withdrawal:publicWithdrawal(existing),new_balance:user.balance_fcfa});
@@ -39,7 +42,7 @@ exports.requestWithdrawal = async (req, res) => {
     const result = await sequelize.transaction(async transaction => {
       const user = await User.findByPk(req.user.id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!user?.is_verified) throw Object.assign(new Error('Compte non vérifié'), { status: 403 });
-      const previous = await Withdrawal.findOne({ where: { request_key: req.body.request_id }, transaction });
+      const previous = await Withdrawal.findOne({ where: { request_key: requestId }, transaction });
       if (previous) {
         if (previous.organizer_id !== user.id || previous.amount_fcfa !== amount || previous.beneficiary_id !== req.body.beneficiary_id || (previous.event_id || null) !== (req.body.event_id || null)) throw Object.assign(new Error('Cette référence correspond à une autre demande.'), {status:409});
         return { withdrawal: previous, new_balance: user.balance_fcfa };
@@ -58,10 +61,14 @@ exports.requestWithdrawal = async (req, res) => {
       }
       const settings=await review.policy(transaction);
       const processing_mode=review.mode(settings,amount);
+      const binding={actor_id:user.id,actor_kind:'organizer',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,amount,beneficiary_id:beneficiary.id,
+        event_id:req.body.event_id||null,method,phone,full_name:beneficiary.full_name,beneficiary_verified_at:new Date(beneficiary.verified_at).toISOString(),
+        fee:quote.fee,net:quote.net,fee_policy:quote.policy,pricing_snapshot:quote};
+      await authorization.consume(req.body.authorization_id,req.body.otp_code,binding,transaction);
       const withdrawal = await Withdrawal.create({ organizer_id: user.id, event_id: req.body.event_id || null,
         processing_mode,fee_policy:quote.policy,fee_fcfa:quote.fee,net_fcfa:quote.net,pricing_snapshot:quote,
         beneficiary_verified_at: beneficiary.verified_at,
-        beneficiary_id: beneficiary.id, request_key: req.body.request_id, destination_name: beneficiary.full_name,
+        beneficiary_id: beneficiary.id, request_key: req.body.authorization_id, destination_name: beneficiary.full_name,
         amount_fcfa: amount, method, destination_phone: phone, status: 'pending' }, { transaction });
       const newBalance = await postWithdrawal(withdrawal, 'reserve', 'request', transaction);
       if(processing_mode==='manual'&&settings.email_notifications)await review.enqueue(withdrawal.id,transaction);
@@ -69,6 +76,31 @@ exports.requestWithdrawal = async (req, res) => {
     });
     return res.status(201).json({ message: 'Demande de retrait enregistrée', ...result, withdrawal:publicWithdrawal(result.withdrawal) });
   } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Demande non enregistrée' }); }
+};
+
+exports.requestWithdrawalOtp=async(req,res)=>{
+ try{
+  const {integer}=require('../services/kpayAmounts'),amount=integer(req.body.amount),beneficiaryId=req.body.beneficiary_id;
+  if(amount<1||typeof beneficiaryId!=='string')throw Object.assign(new Error('Montant ou bénéficiaire invalide.'),{status:400});
+  const user=await User.findByPk(req.user.id);
+  if(!user?.is_verified||!user.email)throw Object.assign(new Error('Un compte vérifié avec email est nécessaire.'),{status:403});
+  const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:beneficiaryId,user_id:user.id,deleted_at:null}});
+  if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé.'),{status:400});
+  if(user.balance_fcfa<amount)throw Object.assign(new Error('Solde insuffisant.'),{status:409});
+  const limits=await sponsored.limits(beneficiary.method);if(amount<limits.minimum||amount>limits.maximum)throw Object.assign(new Error('Montant hors des limites effectives du prestataire.'),{status:422});
+  if(await Withdrawal.count({where:{organizer_id:user.id,status:{[Op.in]:['pending','processing']}}}))throw Object.assign(new Error('Une demande de retrait est déjà en cours.'),{status:409});
+  if(req.body.event_id){const event=await Event.findOne({where:{id:req.body.event_id,organizer_id:user.id},attributes:['id']});if(!event)throw Object.assign(new Error('Campagne non trouvée.'),{status:404});}
+  const quote=await withdrawalQuote(amount,beneficiary);
+  if(req.body.expected_fee!==quote.fee||req.body.expected_net!==quote.net||req.body.expected_policy!==quote.policy)
+    throw Object.assign(new Error('Le récapitulatif a changé. Actualisez avant de confirmer.'),{status:409});
+  const binding={actor_id:user.id,actor_kind:'organizer',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,amount,beneficiary_id:beneficiary.id,event_id:req.body.event_id||null,
+   method:beneficiary.method,phone:beneficiary.phone,full_name:beneficiary.full_name,beneficiary_verified_at:new Date(beneficiary.verified_at).toISOString(),
+   fee:quote.fee,net:quote.net,fee_policy:quote.policy,pricing_snapshot:quote};
+  const challenge=await authorization.issue(binding);
+  try{await authorization.sendChallenge(challenge,user,{language:emailLanguage(req)});}catch(error){await authorization.discard(challenge.id);throw error;}
+  res.set('Cache-Control','no-store').json({authorization_id:challenge.id,expires_in:600,retry_after:30,amount,fee:quote.fee,net:quote.net,
+    processing_mode:review.mode(await review.policy(),amount)});
+ }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Envoi du code temporairement indisponible.',code:error.code||'WITHDRAWAL_OTP_UNAVAILABLE'});}
 };
 
 // ==================== 2. HISTORIQUE DES RETRAITS ====================
@@ -106,8 +138,11 @@ exports.getMyWithdrawals = async (req, res) => {
     });
 
     const decisions=await review.decisions(withdrawals.rows.map(row=>row.id));
+    const operations=withdrawals.rows.length?await KpayOperation.findAll({where:{kind:'PAYOUT',domain_id:{[Op.in]:withdrawals.rows.map(row=>row.id)}},attributes:['domain_id','status','error_code'],raw:true}):[];
+    const operationByWithdrawal=new Map(operations.map(row=>[row.domain_id,row]));
     res.json({
-      withdrawals: withdrawals.rows.map(row=>({...publicWithdrawal(row),review_decision:decisions.get(row.id)||null})),
+      withdrawals: withdrawals.rows.map(row=>{const operation=operationByWithdrawal.get(row.id);return {...publicWithdrawal(row),review_decision:decisions.get(row.id)||null,
+        technical_block_code:row.technical_block_code||operation?.error_code||null,provider_status:operation?.status||null};}),
       pagination: {
         total: withdrawals.count,
         page: parseInt(page),
@@ -230,7 +265,6 @@ exports.quoteWithdrawal = async (req,res) => {
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
   const quote=await withdrawalQuote(amount,beneficiary);
-  if(quote.policy===sponsored.POLICY)await sponsored.checkFunding(quote);
   res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:review.mode(await review.policy(),amount),fee_policy:quote.policy});
  }catch(error){
   const code=['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?error.code:error.status?'PAYOUT_QUOTE_REJECTED':'PAYOUT_QUOTE_UNAVAILABLE';

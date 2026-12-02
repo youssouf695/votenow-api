@@ -417,9 +417,15 @@ exports.getWithdrawals = async (req, res) => {
     const { page = 1, limit = 20, status, search, provider_code, decision_only } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
-    const where = {};
+    const where = {},conditions=[];
     if (status) where.status = status;
-    if(decision_only==='true')where.processing_mode={[Op.or]:[null,'manual']};
+    if(decision_only==='true'){
+      delete where.status;
+      conditions.push({[Op.or]:[
+        {status:'pending',processing_mode:{[Op.or]:[null,'manual']}},
+        {status:'processing',technical_block_code:{[Op.ne]:null}}
+      ]});
+    }
     if (search?.trim()){
       const pattern='%'+search.trim().replace(/[\\%_]/g,'\\$&')+'%';
       where[Op.or]=['destination_name','destination_phone','transaction_ref','$organizer.full_name$','$organizer.email$'].map(field=>
@@ -429,9 +435,10 @@ exports.getWithdrawals = async (req, res) => {
         WHERE op.kind='PAYOUT' AND op.domain_id="Withdrawal".id
         AND (op.provider_reference ILIKE ${term} OR op.external_id ILIKE ${term}))`));
     }
-    if(provider_code) where[Op.and]=sequelize.literal(`EXISTS (SELECT 1 FROM kpay_operations op
+    if(provider_code) conditions.push(sequelize.literal(`EXISTS (SELECT 1 FROM kpay_operations op
       WHERE op.kind='PAYOUT' AND op.domain_id="Withdrawal".id
-      AND coalesce(op.pricing_snapshot#>>'{provider_selection,provider_code}','kpay')=${sequelize.escape(provider_code)})`);
+      AND coalesce(op.pricing_snapshot#>>'{provider_selection,provider_code}','kpay')=${sequelize.escape(provider_code)})`));
+    if(conditions.length)where[Op.and]=conditions;
 
     const withdrawals = await Withdrawal.findAndCountAll({
       where,
@@ -454,10 +461,10 @@ exports.getWithdrawals = async (req, res) => {
     });
 
     const withdrawalIds = withdrawals.rows.map(row => row.id);
-    const [stats, operations, providers] = await Promise.all([Withdrawal.findAll({
+    const [stats, operations, providers, manualSettlements, withdrawalAudit] = await Promise.all([Withdrawal.findAll({
       attributes: [
         'status',
-        [sequelize.literal("COUNT(*) FILTER (WHERE processing_mode IS DISTINCT FROM 'automatic')"),'decision_count'],
+        [sequelize.literal("COUNT(*) FILTER (WHERE (status='pending' AND processing_mode IS DISTINCT FROM 'automatic') OR (status='processing' AND technical_block_code IS NOT NULL))"),'decision_count'],
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'],
         [sequelize.fn('SUM',   sequelize.col('amount_fcfa')),   'total']
       ],
@@ -467,9 +474,15 @@ exports.getWithdrawals = async (req, res) => {
       where: { kind: 'PAYOUT', domain_id: { [Op.in]: withdrawalIds } },
       attributes: ['domain_id', 'status', 'provider_reference', 'started_at', 'error_code', 'pricing_snapshot'],
       raw: true
-    }) : [], sequelize.query('SELECT code FROM payment_providers ORDER BY code',{type:sequelize.QueryTypes.SELECT})]);
+    }) : [], sequelize.query('SELECT code FROM payment_providers ORDER BY code',{type:sequelize.QueryTypes.SELECT}), withdrawalIds.length ? sequelize.query(
+      'SELECT * FROM withdrawal_manual_settlements WHERE withdrawal_id = ANY($1::uuid[]) ORDER BY created_at DESC',
+      {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}) : [], withdrawalIds.length ? sequelize.query(
+      'SELECT a.*,u.full_name AS actor_name FROM withdrawal_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.withdrawal_id=ANY($1::uuid[]) ORDER BY a.created_at',
+      {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}) : []]);
     const decisions=await review.decisions(withdrawalIds,true);
     const operationsByWithdrawal = new Map(operations.map(operation => [operation.domain_id, operation]));
+    const manualByWithdrawal=new Map();for(const item of manualSettlements)if(!manualByWithdrawal.has(item.withdrawal_id))manualByWithdrawal.set(item.withdrawal_id,item);
+    const auditByWithdrawal=new Map();for(const item of withdrawalAudit)auditByWithdrawal.set(item.withdrawal_id,[...(auditByWithdrawal.get(item.withdrawal_id)||[]),item]);
 
     res.json({
       total:       withdrawals.count,
@@ -481,7 +494,8 @@ exports.getWithdrawals = async (req, res) => {
         return { ...row.toJSON(), review_decision:decisions.get(row.id)||null,
           provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null,
           provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null,
-          provider_started_at:operation?.started_at??null,provider_error_code:operation?.error_code??null };
+          provider_started_at:operation?.started_at??null,provider_error_code:operation?.error_code??null,
+          manual_settlement:manualByWithdrawal.get(row.id)||null,admin_audit:auditByWithdrawal.get(row.id)||[] };
       }),
       stats: stats.reduce((acc, s) => {
         acc[s.status] = {

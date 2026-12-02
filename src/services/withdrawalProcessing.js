@@ -16,6 +16,11 @@ async function processWithdrawal(withdrawalId,action,actor,rejection_reason){
     const snapshot = await Withdrawal.findByPk(withdrawalId);
     if (!snapshot) throw failure('Demande introuvable', 404);
     if (!actor && snapshot.processing_mode!=='automatic') throw failure('Validation administrative requise.',409);
+    if(action==='approve'&&snapshot.initiated_by&&snapshot.initiated_by===actor?.id)
+      throw Object.assign(failure('Un autre administrateur doit approuver le retrait initié par vous.',403),{code:'WITHDRAWAL_SECOND_REVIEW_REQUIRED'});
+    if(await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
+      {replacements:{id:snapshot.id},type:sequelize.QueryTypes.SELECT,logging:false}).then(rows=>rows.length))
+      throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
     if (action === 'approve' && snapshot.status === 'processing') {
       const operation = await KpayOperation.findOne({ where: { kind: 'PAYOUT', domain_id: snapshot.id } });
       if (!operation) throw failure('Opération prestataire introuvable pour ce retrait.', 409);
@@ -43,6 +48,9 @@ async function processWithdrawal(withdrawalId,action,actor,rejection_reason){
         ? await Withdrawal.findOne({ where: { id: snapshot.id, organizer_id: snapshot.organizer_id, status: rejectUnsent?'processing':'pending' }, ...lock })
         : await Withdrawal.findByPk(snapshot.id, lock);
       if (withdrawal?.status !== (rejectUnsent?'processing':'pending')) throw failure('Demande déjà traitée', 409);
+      const manualPending=await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
+        {replacements:{id:snapshot.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
+      if(manualPending.length)throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
       if (withdrawal.amount_fcfa !== snapshot.amount_fcfa || withdrawal.method !== snapshot.method || withdrawal.destination_phone !== snapshot.destination_phone) throw failure('Demande modifiée. Actualisez.', 409);
       if (action === 'reject') {
         if(unsentOperation)await unsentOperation.update({status:'CANCELLED',completed_at:new Date()},{transaction});
@@ -60,7 +68,7 @@ async function processWithdrawal(withdrawalId,action,actor,rejection_reason){
         request_payload: { amount: quote.gross, provider, phoneNumber: phone, sourceCountry: 'CMR', externalId,
           description: 'Reversement VoteNow', metadata: { withdrawalId: withdrawal.id } },
       }, { transaction });
-      await withdrawal.update({ status: 'processing', processed_by: actor?.id ?? null, processed_at: new Date() }, { transaction });
+      await withdrawal.update({ status: 'processing', processed_by: actor?.id ?? null, processed_at: new Date(),technical_block_code:null }, { transaction });
       if(actor)await review.record(withdrawal.id,actor.id,'approved',null,transaction);
       return operation.id;
     });
@@ -75,16 +83,22 @@ async function sweep(){
    SELECT w.id FROM withdrawals w WHERE w.processing_mode='automatic' AND
      (w.status='pending' OR (w.status='processing' AND EXISTS (
        SELECT 1 FROM kpay_operations o WHERE o.domain_id=w.id AND o.kind='PAYOUT' AND o.status='CREATED')))
+   AND NOT EXISTS(SELECT 1 FROM withdrawal_manual_settlements m WHERE m.withdrawal_id=w.id AND m.status='pending')
    AND (w.processing_attempted_at IS NULL OR w.processing_attempted_at<clock_timestamp()-interval '25 seconds')
    ORDER BY w.processing_attempted_at NULLS FIRST,w.requested_at,w.id LIMIT 5 FOR UPDATE SKIP LOCKED
   ) UPDATE withdrawals w SET processing_attempted_at=clock_timestamp() FROM next WHERE w.id=next.id RETURNING w.id`,
   {type:sequelize.QueryTypes.SELECT,logging:false});
  for(const row of rows){
   try{await processWithdrawal(row.id,'approve',null);}
-  catch(error){console.warn('[withdrawal.automatic]',{
-   withdrawalId:row.id,status:error.status||500,
-   code:error.code||error.original?.code||'PROCESSING_FAILED'
-  });}
+  catch(error){
+   const code=error.preSendCode||error.code||error.original?.code||'PROCESSING_FAILED';
+   await Withdrawal.update({technical_block_code:/^[A-Z0-9_]{1,64}$/.test(code)?code:'PROCESSING_FAILED'},
+    {where:{id:row.id,status:{[require('sequelize').Op.in]:['pending','processing']}}}).catch(()=>{});
+   if(['PAYOUT_TREASURY_INSUFFICIENT','PAYOUT_FEE_COVERAGE_INSUFFICIENT'].includes(code)){
+    try{if((await review.policy()).email_notifications)await review.enqueue(row.id);}catch{}
+   }
+   console.warn('[withdrawal.automatic]',{withdrawalId:row.id,status:error.status||500,code});
+  }
  }
 }
 module.exports={processWithdrawal,sweep};
