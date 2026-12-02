@@ -81,7 +81,10 @@ async function sweep(){
   {type:sequelize.QueryTypes.SELECT,logging:false});
  for(const row of rows){
   try{await processWithdrawal(row.id,'approve',null);}
-  catch(error){if(!error.status)console.warn('[withdrawal.automatic]',error.original?.code||'unavailable');}
+  catch(error){console.warn('[withdrawal.automatic]',{
+   withdrawalId:row.id,status:error.status||500,
+   code:error.code||error.original?.code||'PROCESSING_FAILED'
+  });}
  }
 }
 module.exports={processWithdrawal,sweep};
