@@ -232,7 +232,11 @@ exports.quoteWithdrawal = async (req,res) => {
   const quote=await withdrawalQuote(amount,beneficiary);
   if(quote.policy===sponsored.POLICY)await sponsored.checkFunding(quote);
   res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:review.mode(await review.policy(),amount),fee_policy:quote.policy});
- }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Tarif de retrait temporairement indisponible',...(['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?{code:error.code}:{})});}
+ }catch(error){
+  const code=['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?error.code:error.status?'PAYOUT_QUOTE_REJECTED':'PAYOUT_QUOTE_UNAVAILABLE';
+  if((error.status||503)>=500)console.warn('[withdrawals.quote]',{code,status:error.status||503});
+  res.status(error.status||503).json({error:error.status?error.message:'Tarif de retrait temporairement indisponible',code});
+ }
 };
 
 exports.getWithdrawalLimits=async(req,res)=>{

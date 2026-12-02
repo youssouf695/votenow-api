@@ -27,7 +27,7 @@ BEGIN
   RETURN NULL;
 END $$;
 
-CREATE FUNCTION vn_book_commission_allocation() RETURNS trigger
+CREATE OR REPLACE FUNCTION vn_book_commission_allocation() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO pg_catalog, public AS $$
 DECLARE provider text; available bigint; withdrawal_policy text;
 BEGIN
@@ -46,10 +46,10 @@ BEGIN
   CROSS JOIN LATERAL jsonb_to_recordset(b.lines) v(account text,amount numeric)
   WHERE b.kind='mobile_vote' AND b.provider_account_id=NEW.account_id
     AND EXISTS (
-      SELECT 1 FROM financial_book s
-      CROSS JOIN LATERAL jsonb_to_recordset(s.lines) x(account text,amount numeric)
-      WHERE s.kind='collection_settlement' AND s.provider_account_id=NEW.account_id
-        AND s.operation_id=b.operation_id AND x.account='reconciliation_difference' AND x.amount=0
+      SELECT 1 FROM financial_book s WHERE s.kind='collection_settlement'
+        AND s.provider_account_id=NEW.account_id AND s.operation_id=b.operation_id
+        AND coalesce((SELECT sum((line->>'amount')::numeric)
+          FROM jsonb_array_elements(s.lines) line WHERE line->>'account'='reconciliation_difference'),0)=0
     );
   IF NEW.amount_fcfa > coalesce(available,0) THEN
     RAISE EXCEPTION 'Insufficient unallocated, reconciled commercial commission';

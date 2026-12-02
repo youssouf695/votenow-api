@@ -149,16 +149,16 @@ async function fundingPositions(transaction, accountId=null) {
     ), commission_pool AS (
       SELECT a.id AS account_id,
         coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0) AS commission_allocated,
-        greatest(0,coalesce(-sum(v.amount) FILTER(WHERE v.account='commercial_commission'),0)
+        greatest(0,coalesce(commissions.total,0)
           -coalesce((SELECT sum(ca.amount_fcfa) FROM payout_fee_commission_allocations ca WHERE ca.account_id=a.id),0)) AS available
       FROM accounts a
-      LEFT JOIN financial_book b ON b.provider_account_id=a.id AND b.kind='mobile_vote'
-      LEFT JOIN LATERAL jsonb_to_recordset(b.lines) v(account text,amount numeric) ON true
-      WHERE EXISTS (SELECT 1 FROM financial_book s
-        CROSS JOIN LATERAL jsonb_to_recordset(s.lines) sl(account text,amount numeric)
-        WHERE s.kind='collection_settlement' AND s.provider_account_id=a.id AND s.operation_id=b.operation_id
-          AND sl.account='reconciliation_difference' AND sl.amount=0)
-      GROUP BY a.id
+      LEFT JOIN LATERAL (
+        SELECT coalesce(-sum(v.amount) FILTER(WHERE v.account='commercial_commission'),0) AS total
+        FROM financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) v(account text,amount numeric)
+        WHERE b.kind='mobile_vote' AND b.provider_account_id=a.id
+          AND EXISTS (SELECT 1 FROM collection_costs c
+            WHERE c.account_id=a.id AND c.operation_id=b.operation_id AND c.difference=0)
+      ) commissions ON true
     )
     SELECT a.id,a.provider_code,a.account_key,
       coalesce((SELECT sum(e.amount_delta) FROM financial_funding_evidence e WHERE e.account_id=a.id),0) AS funded,
