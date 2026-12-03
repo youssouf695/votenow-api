@@ -5,6 +5,7 @@ CREATE TABLE wallet_cards (
   number_lookup text NOT NULL UNIQUE CHECK (number_lookup ~ '^[0-9a-f]{64}$'),
   number_suffix char(4) NOT NULL CHECK (number_suffix ~ '^[0-9]{4}$'),
   pin_hash text NOT NULL CHECK (pin_hash LIKE '$argon2id$%'),
+  pin_length smallint NOT NULL DEFAULT 4 CHECK (pin_length IN (4,6)),
   version integer NOT NULL DEFAULT 1 CHECK (version > 0),
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','holder_blocked','admin_blocked')),
   created_at timestamptz NOT NULL DEFAULT now(),

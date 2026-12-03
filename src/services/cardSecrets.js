@@ -34,13 +34,13 @@ function unseal(value,id) {
   return Buffer.concat([cipher.update(buffer.subarray(28)),cipher.final()]).toString('ascii');
 }
 function validPin(pin) {
-  if(typeof pin!=='string'||!/^\d{6}$/.test(pin)||/^(\d)\1{5}$|^(\d{2})\2{2}$|^(\d{3})\3$/.test(pin))return false;
+  if(typeof pin!=='string'||!/^\d{4}$/.test(pin)||/^(\d)\1{3}$/.test(pin))return false;
   return !'012345678901234'.includes(pin)&&!'987654321098765'.includes(pin)&&
-    !['121212','112233','123123','123321','696969','159357','147258','258369','654321'].includes(pin);
+    !['1212','1122','1231','1232','6969','1593','1472','2583','6543'].includes(pin);
 }
 const pinMaterial=pin=>hmac('CARD_PIN_PEPPER',pin);
 const hashPin=pin=>argon2.hash(pinMaterial(pin),{type:argon2.argon2id,memoryCost:19456,timeCost:2,parallelism:1});
-const verifyPin=(hash,pin)=>typeof pin==='string'&&/^\d{6}$/.test(pin)?argon2.verify(hash,pinMaterial(pin)):false;
+const verifyPin=(hash,pin)=>typeof pin==='string'&&/^\d{4,6}$/.test(pin)?argon2.verify(hash,pinMaterial(pin)):false;
 const lookup=value=>hmac('CARD_LOOKUP_KEY',value);
 const digest=fields=>hmac('CARD_OTP_KEY',JSON.stringify(fields));
 function equal(first,second) {

@@ -12,18 +12,18 @@ let dummyHash;
 
 async function authorize(input,user) {
   await card.requireReady();
-  if (typeof input.pin!=='string'||!/^\d{6}$/.test(input.pin)) throw failure('CARD_PIN_INVALID');
+  if (typeof input.pin!=='string'||!/^\d{4}$/.test(input.pin)) throw failure('CARD_PIN_INVALID');
   const number = typeof input.card_number==='string' && input.card_number.length<=24
     ? input.card_number.replace(/ /g,'') : '';
   const lookup = /^\d{16}$/.test(number) ? secrets.lookup(number) : null;
-  const match = await one(`SELECT c.id,c.pin_hash,c.version,c.status,u.id AS user_id,(u.is_verified AND NOT coalesce(r.suspended,false)) AS is_verified
+  const match = await one(`SELECT c.id,c.pin_hash,c.pin_length,c.version,c.status,u.id AS user_id,(u.is_verified AND NOT coalesce(r.suspended,false)) AS is_verified
     FROM wallet_cards c JOIN wallet_accounts w ON w.id=c.wallet_id JOIN users u ON u.id=w.user_id
     LEFT JOIN user_restrictions r ON r.user_id=u.id
     WHERE ($1::uuid IS NOT NULL AND u.id=$1) OR ($1::uuid IS NULL AND c.number_lookup=$2)`,[user?.id||null,lookup]);
   const settings = await card.policy();
   const limited = match && await card.count(match.user_id,'pin',settings.pin_window_seconds)>settings.pin_attempts;
   const hash = match && !limited ? match.pin_hash : await (dummyHash ||= secrets.hashPin('000000'));
-  if (!await secrets.verifyPin(hash,input.pin) || limited || !match?.is_verified || match.status!=='active')
+  if (!await secrets.verifyPin(hash,input.pin) || limited || !match?.is_verified || match.status!=='active' || match.pin_length!==4)
     throw failure('CARD_AUTH_FAILED',400);
   return match;
 }

@@ -21,10 +21,10 @@ async function requireReady() {
  secrets.checkConfiguration();
 }
 const policy=transaction=>one('SELECT pin_attempts,pin_window_seconds,otp_attempts,transfer_min,transfer_max FROM wallet_card_policy WHERE singleton',[],transaction);
-const view=card=>card?{status:card.status,last_four:card.number_suffix}:null;
+const view=card=>card?{status:card.status,last_four:card.number_suffix,pin_length:card.pin_length||4}:null;
 async function state(userId) {
  if(!await enabled())return {enabled:false};
- const card=await one(`SELECT c.status,c.number_suffix FROM wallet_cards c
+ const card=await one(`SELECT c.status,c.number_suffix,c.pin_length FROM wallet_cards c
    JOIN wallet_accounts w ON w.id=c.wallet_id WHERE w.user_id=$1`,[userId]);
  return {enabled:true,card:view(card)};
 }
@@ -61,6 +61,7 @@ async function count(userId,scope,seconds,transaction) {
 async function issue(userId,session,action,language) {
  await requireReady();
  if(!actions.has(action))throw fail('CARD_INVALID_ACTION');
+ if(action==='reveal')throw fail('CARD_INVALID_ACTION');
  const result=await db.transaction(async transaction=>{
   await lockWallet(userId,transaction);
   const user=await lockOwner(userId,transaction);
@@ -105,7 +106,7 @@ async function invalidate(userId,transaction) {
 async function operate(userId,session,action,input) {
  await requireReady();
  if(!actions.has(action)&&action!=='block')throw fail('CARD_INVALID_ACTION');
- if(action!=='block'&&(typeof input.code!=='string'||!/^\d{6}$/.test(input.code)))throw fail('CARD_CODE_INVALID');
+ if(!['block','reveal'].includes(action)&&(typeof input.code!=='string'||!/^\d{6}$/.test(input.code)))throw fail('CARD_CODE_INVALID');
  if(['activate','change_pin','reset_pin'].includes(action)&&(!secrets.validPin(input.pin)||input.pin!==input.confirm_pin))throw fail('CARD_PIN_INVALID');
  for(let attempt=0;attempt<5;attempt++){
   try {
@@ -115,32 +116,32 @@ async function operate(userId,session,action,input) {
     let card=await lockedCard(wallet.id,transaction);
     if(action==='activate'?card:!card)throw fail('CARD_STATE_CHANGED',409);
     if(action==='activate'&&!await enabled(transaction))throw fail('CARD_UNAVAILABLE',503);
-    if((action==='block'&&card.status!=='active')||(action==='reactivate'&&card.status!=='holder_blocked'))throw fail('CARD_STATE_CHANGED',409);
-    if(action!=='block'){
+    if((action==='block'&&card.status!=='active')||(action==='reactivate'&&card.status!=='holder_blocked')||(action==='reveal'&&card.status!=='active'))throw fail('CARD_STATE_CHANGED',409);
+    if(action!=='block'&&action!=='reveal'){
      const invalid=await proof(user,session,action,input,transaction);
      if(invalid)return {error:invalid};
     }
-    if(['change_pin','reactivate','reissue'].includes(action)){
+    if(['change_pin','reactivate','reissue','reveal'].includes(action)){
+     if(card.pin_length!==4)return {error:'CARD_PIN_RESET_REQUIRED'};
      const settings=await policy(transaction);
      if(await count(userId,'pin',settings.pin_window_seconds,transaction)>settings.pin_attempts)return {error:'CARD_RATE_LIMIT'};
      if(!await secrets.verifyPin(card.pin_hash,input.current_pin))return {error:'CARD_PIN_WRONG'};
     }
     if(action==='reveal'){
-     await read('UPDATE wallet_card_challenges SET consumed_at=clock_timestamp() WHERE id=$1',[input.challenge_id],transaction);
      await audit(card,userId,action,transaction);
      return {number:secrets.unseal(card.number_ciphertext,card.id)};
     }
     if(action==='activate'){
      const id=crypto.randomUUID();
      card=await one(`INSERT INTO wallet_cards(id,wallet_id,number_ciphertext,number_lookup,number_suffix,pin_hash)
-       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status,number_suffix`,
+       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status,number_suffix,pin_length`,
      [id,wallet.id,...freshNumber(id),await secrets.hashPin(input.pin)],transaction);
     }else{
      const common='UPDATE wallet_cards SET version=version+1,updated_at=clock_timestamp(),';
-     const returning=' WHERE id=$1 RETURNING id,status,number_suffix';
+     const returning=' WHERE id=$1 RETURNING id,status,number_suffix,pin_length';
      if(action==='reissue')card=await one(common+'number_ciphertext=$2,number_lookup=$3,number_suffix=$4'+returning,[card.id,...freshNumber(card.id)],transaction);
      else if(action==='change_pin'||action==='reset_pin'){
-      card=await one(common+'pin_hash=$2'+returning,[card.id,await secrets.hashPin(input.pin)],transaction);
+      card=await one(common+'pin_hash=$2,pin_length=4'+returning,[card.id,await secrets.hashPin(input.pin)],transaction);
       if(action==='reset_pin')await read("DELETE FROM wallet_card_limits WHERE user_id=$1 AND scope='pin'",[userId],transaction);
      }else card=await one(common+'status=$2'+returning,[card.id,action==='block'?'holder_blocked':'active'],transaction);
     }
