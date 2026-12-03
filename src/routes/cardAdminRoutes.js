@@ -10,11 +10,13 @@ const fields = ['pin_attempts','pin_window_seconds','otp_attempts','transfer_min
 
 router.get('/',run(async req => {
   const term = String(req.query.q||'').trim().slice(0,150);
+  const status = ['active','holder_blocked','admin_blocked'].includes(req.query.status)?req.query.status:null;
   const current = page(req.query.page);
   const rows = await read(`SELECT c.public_ref,c.number_suffix AS last_four,c.status,u.full_name,u.email,w.balance_fcfa
     FROM wallet_cards c JOIN wallet_accounts w ON w.id=c.wallet_id JOIN users u ON u.id=w.user_id
-    WHERE $1='' OR strpos(lower(concat_ws(' ',u.full_name,u.email,c.number_suffix)),lower($1))>0
-    ORDER BY c.created_at DESC,c.public_ref LIMIT 21 OFFSET $2`,[term,(current-1)*20]);
+    WHERE ($1='' OR strpos(lower(concat_ws(' ',u.full_name,u.email,c.number_suffix)),lower($1))>0)
+      AND ($2::text IS NULL OR c.status=$2)
+    ORDER BY c.created_at DESC,c.public_ref LIMIT 21 OFFSET $3`,[term,status,(current-1)*20]);
   return {cards:rows.slice(0,20),has_more:rows.length>20,policy:await card.policy()};
 }));
 

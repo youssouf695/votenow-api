@@ -34,11 +34,13 @@ async function vote(input,ip,user) {
 }
 
 async function transferState(user) {
-  const owner = await one("SELECT balance_fcfa FROM users WHERE id=$1 AND role='organizer' AND is_verified",[user.id]);
+  const owner = await one(`SELECT u.balance_fcfa AS available,w.balance_fcfa AS card_balance
+    FROM users u JOIN wallet_accounts w ON w.user_id=u.id
+    WHERE u.id=$1 AND u.role='organizer' AND u.is_verified`,[user.id]);
   if (!owner) throw failure('CARD_TRANSFER_FORBIDDEN',403);
   const settings = await card.policy();
   const history = await read('SELECT amount,created_at FROM wallet_internal_transfers WHERE organizer_id=$1 ORDER BY created_at DESC LIMIT 20',[user.id]);
-  return {available:owner.balance_fcfa,min:settings.transfer_min,max:settings.transfer_max,history};
+  return {available:owner.available,card_balance:owner.card_balance,min:settings.transfer_min,max:settings.transfer_max,history};
 }
 
 async function transfer(user,input) {
