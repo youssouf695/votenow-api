@@ -5,6 +5,8 @@
 - Conservé : frontend-design Anthropic, ~/.agents/skills/frontend-design.
 - Installés globalement via l’installateur officiel Codex : ui-ux-pro-max (MIT, nextlevelbuilder, commit 5b829a25718a9156c809403bc09d259ca87e89b7), animate et review-animations (MIT, emilkowalski, commit f2a50de0df80919bea4a498af1c7d2b38bce5ebf), react-best-practices (MIT, Vercel, v1.0.0, commit 5a37a6329fbad3666c3207392a6a7c0110e92efb), sous ~/.codex/skills/.
 - Créé avec skill-creator officiel, validé : premium-ui-motion, ~/.codex/skills/premium-ui-motion/SKILL.md.
+- Autres skills locaux conservés : find-skills sous ~/.agents/skills ; skill-installer, skill-creator, imagegen, openai-docs, review-agent et create-statusline sous ~/.codex/skills/.system. Les versions des skills locaux Anthropic et système ne sont pas déclarées dans leurs métadonnées.
+- Skills de plugins disponibles dans le catalogue Codex, sans copie globale : vidIQ 9.0.4, Descript 1.1.0, Runway 1.6.0, Pages 0.1.26, Sites 1.1.7 et work-pets 0.1.6.
 - Les nouveaux skills sont disponibles à la prochaine invocation Codex. Aucun redémarrage n’était nécessaire pour cette correction.
 
 ## VoteNow Card
