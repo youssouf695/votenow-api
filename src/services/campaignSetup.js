@@ -69,7 +69,7 @@ async function source(id,user,transaction){
 }
 function initial(s){const e=s.event.toJSON();return normalize({basics:{...e,starts_at:e.starts_at?.toISOString?.()||e.starts_at||'',ends_at:e.ends_at?.toISOString?.()||e.ends_at||''},categories:s.categories.map(g=>g.toJSON()),candidates:s.candidates.map(c=>c.toJSON()),presentation:e.site_config,content:{header_text:e.site_config?.header_text||'',footer_text:e.site_config?.footer_text||'',partners:e.partners||[]}})}
 const selectSetup=(id,transaction,lock=false)=>query(`SELECT * FROM campaign_setups WHERE event_id=:id${lock?' FOR UPDATE':''}`,{id},transaction).then(r=>r[0]);
-async function snapshot(s,row){return {event:{id:s.event.id,title:s.event.title,slug:s.event.slug,status:s.event.status,site_config:s.event.site_config,site_version:s.event.site_version,max_candidates:s.event.max_candidates},setup:{step:row.step,completed:row.completed,revision:row.revision,saved_at:row.updated_at,source_changed:row.source_hash!==s.hash},data:row.data}}
+async function snapshot(s,row){return {event:{id:s.event.id,title:s.event.title,slug:s.event.slug,status:s.event.status,commission_rate:s.event.commission_rate,site_config:s.event.site_config,site_version:s.event.site_version,max_candidates:s.event.max_candidates},setup:{step:row.step,completed:row.completed,revision:row.revision,saved_at:row.updated_at,source_changed:row.source_hash!==s.hash},data:row.data}}
 async function get(user,id){if(!uuid(id))throw fail('Campagne invalide');return db.transaction(async transaction=>{
  const s=await source(id,user,transaction);let row=await selectSetup(id,transaction,true);
  if(row?.published_at)throw fail('Cette campagne a déjà été publiée. Utilisez sa fiche de gestion.',409);

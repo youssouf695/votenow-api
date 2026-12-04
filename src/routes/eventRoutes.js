@@ -23,6 +23,7 @@ router.get('/public/id/:id', eventController.getPublicEventById); // ← Nouvell
 // ==================== ROUTES PROTÉGÉES ====================
 // Toutes les routes après auth nécessitent une authentification
 router.use(auth);
+router.get('/commission/current', authorize('organizer'), require('../controllers/campaignCommissionController').getCurrent);
 router.get('/:eventId/commission', authorize('organizer'), require('../controllers/campaignCommissionController').getOrganizer);
 
 router.get('/:id/applications',authorize('organizer','admin'),applications.list);
