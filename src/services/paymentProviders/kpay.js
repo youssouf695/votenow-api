@@ -45,5 +45,6 @@ module.exports = {
   initiate(direction, payload) {
     return direction === 'payout' ? client.initiateWithdrawal(payload) : client.initiatePayment(payload);
   },
-  lookup(id) { return client.getPayment(id); }
+  lookup(id) { return client.getPayment(id); },
+  refund(id,payload) { return client.refund(id,payload); }
 };

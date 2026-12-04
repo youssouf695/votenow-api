@@ -98,7 +98,8 @@ async function initiate(user,key,input){
  if(existing)return existing;
  const data=await lookup(op,input.provider_reference?value(input.provider_reference,100):undefined);
  if(data.status!=='COMPLETED')throw fail('Encaissement non confirmé.',409);
- const mode=provider(op)==='kpay'?'native':'manual';
+ const providerDriver=manager.operationAdapter(op);
+ const mode=typeof providerDriver.refund==='function'?'native':'manual';
  if(!['duplicate','cannot_regularize','other'].includes(input.category))throw fail('Motif de remboursement invalide.');
  if(!Number.isSafeInteger(input.amount)||input.amount!==op.expected_amount)throw fail('Confirmez le montant intégral encaissé.');
  let beneficiary,fundsVerified;
@@ -138,7 +139,7 @@ async function initiate(user,key,input){
  });
  if(mode==='native'){
   try{
-   const acknowledgement=unwrap(await require('./kpayClient').refund(data.id,{reason,externalId:refund.id}));
+   const acknowledgement=unwrap(await providerDriver.refund(data.id,{reason,externalId:refund.id},op));
    if(typeof acknowledgement?.id!=='string'||acknowledgement.originalPaymentId!==data.id||
       Number(acknowledgement.amount)!==refund.amount||acknowledgement.currency!=='XAF')throw fail('Résultat incertain.',409);
    await q("UPDATE financial_claim_refunds SET status='pending',provider_ref=$2,updated_at=clock_timestamp() WHERE id=$1 AND status='reserved'",[refund.id,acknowledgement.id]);
@@ -160,7 +161,9 @@ async function reconcile(user,key,input){
   if(op.environment!==require('../config/kpay').getConfig().mode)throw fail('Compte KPay hors environnement.',409);
   const identifier=refund.provider_ref||(input.provider_reference?value(input.provider_reference,100):null);
   if(!identifier)throw fail('Renseignez la référence du remboursement déjà initié auprès de KPay.',409);
-  const data=unwrap(await require('./kpayClient').getPayment(identifier));
+  const driver=manager.operationAdapter(op);
+  if(typeof driver.refund!=='function'||typeof driver.lookup!=='function')throw fail('Aucun rapprochement de remboursement natif n’est disponible.',409);
+  const data=unwrap(await driver.lookup(identifier,op));
   if(!data?.id||(refund.provider_ref&&data.id!==refund.provider_ref)||
      (data.originalPaymentId&&data.originalPaymentId!==refund.evidence.providerId)||
      data.externalId!==refund.id||Number(data.amount)!==refund.amount||data.currency!=='XAF')
