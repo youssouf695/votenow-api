@@ -133,8 +133,8 @@ async function operate(userId,session,action,input) {
     }
     if(action==='activate'){
      const id=crypto.randomUUID();
-     card=await one(`INSERT INTO wallet_cards(id,wallet_id,number_ciphertext,number_lookup,number_suffix,pin_hash)
-       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,status,number_suffix,pin_length`,
+     card=await one(`INSERT INTO wallet_cards(id,wallet_id,number_ciphertext,number_lookup,number_suffix,pin_hash,pin_length)
+       VALUES($1,$2,$3,$4,$5,$6,4) RETURNING id,status,number_suffix,pin_length`,
      [id,wallet.id,...freshNumber(id),await secrets.hashPin(input.pin)],transaction);
     }else{
      const common='UPDATE wallet_cards SET version=version+1,updated_at=clock_timestamp(),';

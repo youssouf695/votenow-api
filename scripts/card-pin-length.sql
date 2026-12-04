@@ -1,7 +1,9 @@
 -- Existing PIN hashes remain verifiable until the holder chooses an OTP-protected reset.
 ALTER TABLE wallet_cards ADD COLUMN IF NOT EXISTS pin_length smallint;
 UPDATE wallet_cards SET pin_length=6 WHERE pin_length IS NULL;
-ALTER TABLE wallet_cards ALTER COLUMN pin_length SET DEFAULT 4;
+-- Keep old backend writers safe during rollout: they still create six-digit PINs.
+-- The compatible backend explicitly writes 4 for new PINs and resets.
+ALTER TABLE wallet_cards ALTER COLUMN pin_length SET DEFAULT 6;
 ALTER TABLE wallet_cards ALTER COLUMN pin_length SET NOT NULL;
 DO $$
 BEGIN

@@ -16,6 +16,7 @@ async function check(client) {
     CREATE TABLE wallet_accounts(id uuid PRIMARY KEY,user_id uuid UNIQUE REFERENCES users(id),balance_fcfa integer);
     CREATE TABLE wallet_entries(id uuid PRIMARY KEY,wallet_id uuid REFERENCES wallet_accounts(id),source_kind text CHECK(source_kind IN ('topup','vote','refund')), source_id uuid, amount_delta integer);
     CREATE TABLE payments(id uuid PRIMARY KEY,wallet_user_id uuid,method text,status text,amount_fcfa integer);
+    CREATE TABLE user_restrictions(user_id uuid PRIMARY KEY,suspended boolean NOT NULL DEFAULT false);
     CREATE FUNCTION vn_book_post(text,uuid,uuid,text,uuid,bigint,jsonb) RETURNS void LANGUAGE sql AS 'SELECT';
 
   `);
@@ -85,14 +86,33 @@ async function check(client) {
   assert.equal(number.slice(-1),secrets.checksum(number.slice(0,-1)));
   assert.equal(revealed.number_lookup,secrets.lookup(number));
   assert.notEqual(revealed.number_ciphertext,number);
+  await sql("UPDATE wallet_card_limits SET until_at=now() WHERE user_id=$1 AND scope='pin'",[user]);
+  const forwarded=[];
+  mock('../src/services/wallet',{spend:async(actor,input,ip,authorization)=>{forwarded.push({actor,input,ip,authorization});return {ok:true}}});
+  mock('../src/models/Wallet',{WalletEntry:{create:async()=>({})}});
+  const cardPayments=require('../src/services/cardPayments');
+  const cardNumber=secrets.unseal(stored.number_ciphertext,stored.id);
+  const connected=await cardPayments.vote({card_number:cardNumber,pin:'0358'},'127.0.0.1',{id:user,is_verified:true});
+  assert.equal(connected.ok,true);
+  await assert.rejects(cardPayments.vote({card_number:cardNumber,pin:'0000'},'127.0.0.1',{id:user,is_verified:true}),/CARD_AUTH_FAILED/);
+  const guest=await cardPayments.vote({card_number:cardNumber,pin:'0358'},'127.0.0.1');
+  assert.equal(guest.ok,true);
+  assert.equal(forwarded[0].actor.id,user);
+  assert.equal(forwarded[0].authorization.id,stored.id);
+  assert.equal(forwarded[1].actor.id,user);
+  assert.equal(forwarded[1].authorization.id,stored.id);
+  await sql("UPDATE wallet_cards SET status='holder_blocked' WHERE id=$1",[stored.id]);
+  await assert.rejects(cardPayments.vote({card_number:cardNumber,pin:'0358'},'127.0.0.1'),/CARD_AUTH_FAILED/);
+  await sql("UPDATE wallet_cards SET status='active' WHERE id=$1",[stored.id]);
+  await sql("UPDATE wallet_card_limits SET until_at=now() WHERE user_id=$1 AND scope='pin'",[user]);
   await service.operate(user,session,'block',{});
   const reactivation=await issue('reactivate');
   await service.operate(user,session,'reactivate',{...reactivation,current_pin:'0358'});
+  await assert.rejects(service.issue(user,session,'reactivate','fr'),/CARD_RATE_LIMIT/);
   await service.admin(admin,user,'block','Verified administrative suspension');
   assert.equal((await service.state(user)).card.status,'admin_blocked');
   assert.equal((await sql('SELECT version FROM wallet_cards'))[0].version,5);
   assert.equal((await sql("SELECT count(*)::int n FROM wallet_card_events WHERE action='admin_block' AND actor_id=$1",[admin]))[0].n,1);
-  await assert.rejects(service.issue(user,session,'reissue','fr'),/CARD_RATE_LIMIT/);
   await sql('SAVEPOINT old_writer');
   await assert.rejects(sql("INSERT INTO wallet_entries(id,wallet_id,source_kind) VALUES($1,$2,'vote')",[crypto.randomUUID(),wallet]),/authorization required/);
   await sql('ROLLBACK TO SAVEPOINT old_writer');
@@ -105,7 +125,7 @@ async function check(client) {
   const [replacement]=await sql('SELECT wallet_id,number_lookup FROM wallet_cards');
   assert.equal(replacement.wallet_id,wallet);
   assert.notEqual(replacement.number_lookup,stored.number_lookup);
-  console.log('OK — migration isolée, solde, unicité, Argon2id, OTP, limites, révocation et refus du débit historique.');
+  console.log('OK — migration isolée, solde, unicité, Argon2id, PIN reveal, votes Card connectés/invités, OTP, limites et révocation.');
  }finally{await sql('ROLLBACK');}
 }
 async function main(){
@@ -116,4 +136,4 @@ async function main(){
   ssl:process.env.DB_SSL==='true'?{rejectUnauthorized:false}:undefined});
  try{await client.connect();await check(client);}finally{await client.end();}
 }
-main().catch(error=>{console.error(error.code||'CHECK_FAILED',error.message);process.exitCode=1;});
+main().catch(error=>{console.error(error.stack||error.code||'CHECK_FAILED');process.exitCode=1;});

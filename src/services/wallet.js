@@ -77,6 +77,8 @@ async function spend(user,input,ip,authorization=null){
  return db.transaction(async transaction=>{
   const wallet=await account(user,transaction);
   const card=await require('./walletCard').forWallet(wallet.id,transaction);
+  if(process.env.WALLET_CARD_IDENTITY_ENABLED==='true'&&!authorization)
+   throw Object.assign(failure('Autorisation Card requise.',409),{code:'CARD_AUTH_REQUIRED'});
   if(card&&(!authorization||card.id!==authorization.id||card.version!==authorization.version||card.status!=='active'))
    throw Object.assign(failure('Autorisation Card requise.',409),{code:'CARD_AUTH_REQUIRED'});
   if(!card&&authorization)throw failure('Autorisation Card expirée.',409);
