@@ -48,6 +48,9 @@ const Payment = sequelize.define('Payment', {
     allowNull: false
   },
   commission_rate_applied: { type: DataTypes.DECIMAL(5, 2), allowNull: true },
+  commercial_supplement_amount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+  commercial_supplement_rate_applied: { type: DataTypes.DECIMAL(5, 2), allowNull: false, defaultValue: 0 },
+  commercial_pricing_snapshot: { type: DataTypes.JSONB, allowNull: false, defaultValue: {} },
   method: {
     type: DataTypes.ENUM('mtn_momo', 'orange_money', 'card', 'votenow_card'),
     allowNull: true

@@ -356,7 +356,9 @@ exports.getEventDetails = async (req, res) => {
     const bind=[event.id], options={bind,type:sequelize.QueryTypes.SELECT};
     const [[finance],candidates,contracts]=await Promise.all([
       sequelize.query(`SELECT coalesce(sum(net_to_organizer),0) AS organizer_revenue,
-        coalesce(sum(commission_amount),0) AS commissions FROM payments WHERE event_id=$1 AND status='success'`,options),
+        coalesce(sum(commission_amount),0) AS commissions,
+        coalesce(sum(commercial_supplement_amount),0) AS commercial_supplements
+        FROM payments WHERE event_id=$1 AND status='success'`,options),
       sequelize.query(`SELECT id,name,number,vote_count,is_active,count(*) OVER() AS total FROM candidates
         WHERE event_id=$1 ORDER BY vote_count DESC,number NULLS LAST,id LIMIT 25 OFFSET $2`,
         {...options,bind:[event.id,(Math.max(1,Math.min(10000,parseInt(req.query.candidate_page,10)||1))-1)*25]}),

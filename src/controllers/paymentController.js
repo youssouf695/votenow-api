@@ -8,7 +8,7 @@ const {hash, dispatch, failure, reconcileDeposit} = require('../services/kpayOpe
 const kpay = require('../services/kpayClient');
 const {getConfig} = require('../config/kpay');
 const {mobileVoteTariff} = require('../services/votenowFees');
-const {votePrice,quoteBreakdown,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
+const {votePrice,quoteBreakdown,commercialPolicy,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
 const {networks,depositHealth}=require('../services/paymentProviders/mobileHealth');
 const mobileMethod='mobile_money';
 const providerReview=operation=>['UNKNOWN','RECONCILIATION','AWAITING_DETAILS'].includes(operation?.status);
@@ -61,6 +61,8 @@ async function responseFor(operation) {
         status: payment.status,
         amount: payment.amount_fcfa,
         requested_amount_fcfa: current.expected_amount,
+        commercial_supplement_fcfa: payment.commercial_supplement_amount,
+        votenow_payment_fee_fcfa: current.pricing_snapshot?.votenow_payment_fee_fcfa ?? null,
         votes_count: payment.votes_count,
         candidate: candidate?.name,
         method: payment.method,
@@ -78,13 +80,15 @@ exports.quoteVote = async (req,res) => {
     const errors=validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({errors:errors.array()});
     try {
-        const {unitPrice,price}=await votePrice(req.body,undefined,MAX_MOBILE_VOTES);
+        const {unitPrice,price,event}=await votePrice(req.body,undefined,MAX_MOBILE_VOTES);
+        const commercial=commercialPolicy(event,'mobile_money');
+        const supplement=Number((BigInt(price.gross)*BigInt(commercial.rate_bps)+5000n)/10000n);
         const mode=kpayVoteMode();
         const tariff=await mobileVoteTariff();
         const provider=mode&&req.body.voter_phone&&process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true'
-            ? await selectVoteProvider(mode==='sandbox'?'sandbox':'production',price.gross,normalizePhone(req.body.voter_phone),req.body.rail||null,tariff?.rate_bps??Number(process.env.VOTENOW_KPAY_VOTE_FEE_BPS??500))
+            ? await selectVoteProvider(mode==='sandbox'?'sandbox':'production',price.gross,normalizePhone(req.body.voter_phone),req.body.rail||null,tariff?.rate_bps??Number(process.env.VOTENOW_KPAY_VOTE_FEE_BPS??500),supplement)
             : null;
-        const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider?.rate==null?tariff:{...tariff,rate_bps:provider.rate});
+        const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider?.rate==null?tariff:{...tariff,rate_bps:provider.rate},{...commercial,apply_card:false});
         return res.set('Cache-Control','no-store').json({
             ...quote,
             budget_fcfa:req.body.nominal_budget_fcfa===undefined?price.gross:Number(req.body.nominal_budget_fcfa),
@@ -97,10 +101,10 @@ exports.quoteVote = async (req,res) => {
     }
 };
 
-async function selectVoteProvider(environment,amount,phone,selectedRail,customerFees=null) {
+async function selectVoteProvider(environment,amount,phone,selectedRail,customerFees=null,commercialSupplement=0) {
     if (process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true') {
         const quote=await require('../services/paymentProviders/manager').select({
-            environment,direction:'deposit',amount,phone,rail:selectedRail,customerFees
+            environment,direction:'deposit',amount,phone,rail:selectedRail,customerFees,commercialSupplement
         });
         return {network:quote.network,rail:quote.rail,rate:quote.customer_fee_bps,snapshot:{
             provider_selection:quote.provider_selection,tariff_terms:quote.tariff_terms,
@@ -180,17 +184,20 @@ exports.initiatePayment = async (req, res) => {
         }
         const selection={event_id,candidate_id,votes_count:quantity,nominal_budget_fcfa:req.body.nominal_budget_fcfa};
         const initial=await votePrice(selection,undefined,MAX_MOBILE_VOTES);
+        const commercial=commercialPolicy(initial.event,'mobile_money');
+        const supplement=Number((BigInt(initial.price.gross)*BigInt(commercial.rate_bps)+5000n)/10000n);
         const tariff=await mobileVoteTariff();
-        const base=quoteBreakdown(initial.unitPrice,initial.price,mobileMethod,tariff);
+        const base=quoteBreakdown(initial.unitPrice,initial.price,mobileMethod,tariff,{...commercial,apply_card:false});
         const managed=process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true';
         const provider=await selectVoteProvider(environment,managed?initial.price.gross:base.requested_amount_fcfa,
-            phone,req.body.rail||null,managed?base.votenow_payment_fee_bps:null);
-        const verifyQuote=({unitPrice,price},currentTariff)=>{
-            const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider.rate==null?currentTariff:{...currentTariff,rate_bps:provider.rate});
+            phone,req.body.rail||null,managed?base.votenow_payment_fee_bps:null,managed?supplement:0);
+        const verifyQuote=({unitPrice,price,event},currentTariff)=>{
+            const policy=commercialPolicy(event,'mobile_money');
+            const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider.rate==null?currentTariff:{...currentTariff,rate_bps:provider.rate},{...policy,apply_card:false});
             if (quote.requested_amount_fcfa!==quotedAmount || price.count!==quantity) {
                 throw Object.assign(failure('Le prix a changé. Actualisez le devis avant de confirmer.',409),{code:'VOTE_QUOTE_CHANGED'});
             }
-            return quote;
+            return {quote,policy};
         };
         verifyQuote(initial,tariff);
         const paymentId=randomUUID();
@@ -198,18 +205,26 @@ exports.initiatePayment = async (req, res) => {
         try {
             operation=await sequelize.transaction(async transaction=>{
                 const current=await votePrice(selection,transaction,MAX_MOBILE_VOTES);
-                const quote=verifyQuote(current,await mobileVoteTariff(transaction));
+                const {quote,policy}=verifyQuote(current,await mobileVoteTariff(transaction));
                 const {price}=current;
                 await Payment.create({
                     id:paymentId,event_id,candidate_id,voter_phone:phone,
                     voter_name:typeof req.body.voter_name==='string'?req.body.voter_name.trim().slice(0,150):null,
                     amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,
-                    net_to_organizer:price.net,commission_rate_applied:price.rate,method:provider.rail,status:'pending',ip_address:req.ip
+                    net_to_organizer:price.net,commission_rate_applied:price.rate,
+                    commercial_supplement_amount:quote.commercial_supplement_fcfa,
+                    commercial_supplement_rate_applied:policy.rate_bps/100,
+                    commercial_pricing_snapshot:{rate_bps:policy.rate_bps,card_enabled:current.event.commercial_supplement_card_enabled===true,
+                        applied:true,supplement_fcfa:quote.commercial_supplement_fcfa,nominal_fcfa:price.gross,
+                        commission_rate:price.rate,commission_fcfa:price.commission,net_to_organizer:price.net,
+                        payment_fee_fcfa:quote.votenow_payment_fee_fcfa},
+                    method:provider.rail,status:'pending',ip_address:req.ip
                 },{transaction});
                 return KpayOperation.create({
                     kind:'DEPOSIT',domain_id:paymentId,request_key:request_id,external_id:externalId,fingerprint,
                     environment,expected_amount:quote.requested_amount_fcfa,status:'CREATED',
-                    pricing_snapshot:{...provider.snapshot,...quote,vote_confirmation:sandbox?'sandbox_unverified':'live_unverified'},
+                    pricing_snapshot:{...provider.snapshot,...quote,commercial_supplement_rate_bps:policy.rate_bps,
+                        vote_confirmation:sandbox?'sandbox_unverified':'live_unverified'},
                     request_payload:{amount:quote.requested_amount_fcfa,provider:provider.network,phoneNumber:phone,externalId,currency:'XAF',
                         description:current.event.title.slice(0,200),metadata:{paymentId}}
                 },{transaction});
@@ -280,6 +295,8 @@ exports.checkPaymentStatus = async (req, res) => {
             status: refreshedPayment.status,
             amount: refreshedPayment.amount_fcfa,
             requested_amount_fcfa: refreshedOperation?.expected_amount ?? null,
+            commercial_supplement_fcfa: refreshedPayment.commercial_supplement_amount,
+            votenow_payment_fee_fcfa: refreshedOperation?.pricing_snapshot?.votenow_payment_fee_fcfa ?? null,
             votes_count: refreshedPayment.votes_count,
             candidate: payment.candidate?.name,
             method: refreshedPayment.method,
@@ -361,7 +378,7 @@ exports.getEventPayments = async (req, res) => {
         ]);
 
         return res.json({
-            payments: payments.rows,
+            payments: payments.rows.map(row=>{const value=row.toJSON();delete value.commercial_supplement_amount;delete value.commercial_supplement_rate_applied;delete value.commercial_pricing_snapshot;return value}),
             total: payments.count,
             page,
             totalPages: Math.ceil(payments.count / limit),

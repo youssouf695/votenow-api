@@ -34,6 +34,7 @@ router.get('/',run(async ({query}) => {
         jsonb_to_recordset(filtered.lines) AS line(account text,amount numeric))
       SELECT (SELECT coalesce(sum(nominal_fcfa),0) FROM filtered) AS nominal,
         coalesce(-sum(amount) FILTER (WHERE account='commercial_commission'),0) AS commissions,
+        coalesce(-sum(amount) FILTER (WHERE account='commercial_supplement'),0) AS commercial_supplements,
         coalesce(-sum(amount) FILTER (WHERE account='payment_fee'),0) AS payment_fees,
         coalesce(sum(amount) FILTER (WHERE account='collection_cost'),0) AS collection_cost,
         coalesce(sum(amount) FILTER (WHERE account='payout_cost'),0) AS payout_cost,

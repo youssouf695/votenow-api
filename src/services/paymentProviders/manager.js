@@ -50,7 +50,7 @@ function createManager(adapters = {kpay,campay}) {
     if(!item)throw unavailable();
     return item;
   }
-  async function select({environment,direction,amount,rail=null,phone=null,capabilityId=null,simulation=false,asOf=null,exactNet=false,customerFees=null,accept=null}) {
+  async function select({environment,direction,amount,rail=null,phone=null,capabilityId=null,simulation=false,asOf=null,exactNet=false,customerFees=null,commercialSupplement=0,accept=null}) {
     if((exactNet && (direction!=='payout'||simulation))||!directions.includes(direction)||!validInt(amount,1)||!['sandbox','production'].includes(environment)||(rail&&!rails.includes(rail)))throw invalid('Devis invalide');
     if(asOf!==null&&(!simulation||typeof asOf!=='string'||!/(Z|[+-]\d\d:\d\d)$/.test(asOf)||!Number.isFinite(Date.parse(asOf))))throw invalid('Date avec fuseau requise');
     const rows=await query(`${view}
@@ -81,7 +81,7 @@ function createManager(adapters = {kpay,campay}) {
       let total;
       const feeBps=customerFees===null?null:(version.customer_fee_bps??customerFees);
       const customerFee=feeBps===null?null:Number((BigInt(amount)*BigInt(feeBps)+5000n)/10000n);
-      const dispatched=customerFee===null?amount:amount+customerFee;
+      const dispatched=customerFee===null?amount+commercialSupplement:amount+customerFee+commercialSupplement;
       if(!exactNet&&(!validInt(dispatched,route.min_amount,route.max_amount)||(customerFees!==null&&dispatched>1000000)))continue;
       if(exactNet){
         try{total=direction==='payout'&&driver.quoteMerchantPayout

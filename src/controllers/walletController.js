@@ -15,4 +15,4 @@ exports.quoteVote=async(req,res)=>{
 };
 exports.vote=async(req,res)=>{try{const payment=req.body.pin!==undefined
  ? await require('../services/cardPayments').vote(req.body,req.ip,req.user)
- : await wallet.spend(req.user,req.body,require('node:net').isIP(req.ip)?req.ip:null);res.json({payment_id:payment.id,status:payment.status,amount:payment.amount_fcfa,total_debit_fcfa:payment.amount_fcfa,votes_count:payment.votes_count,method:'votenow_card'})}catch(e){error(res,e)}};
+ : await wallet.spend(req.user,req.body,require('node:net').isIP(req.ip)?req.ip:null);res.json({payment_id:payment.id,status:payment.status,amount:payment.amount_fcfa,nominal_fcfa:payment.amount_fcfa,total_debit_fcfa:payment.amount_fcfa+Number(payment.commercial_supplement_amount||0),votes_count:payment.votes_count,method:'votenow_card'})}catch(e){error(res,e)}};

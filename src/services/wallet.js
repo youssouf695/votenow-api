@@ -64,9 +64,9 @@ async function quoteVote(user,input) {
 }
 async function publicQuoteVote(input) {
  const event_id=uuid(input.event_id),candidate_id=uuid(input.candidate_id);
- const {votePrice,quoteBreakdown}=require('./votePricing');
- const {unitPrice,price}=await votePrice({event_id,candidate_id,votes_count:input.votes_count,nominal_budget_fcfa:input.nominal_budget_fcfa});
- return quoteBreakdown(unitPrice,price,'votenow_card');
+ const {votePrice,quoteBreakdown,commercialPolicy}=require('./votePricing');
+ const {unitPrice,price,event}=await votePrice({event_id,candidate_id,votes_count:input.votes_count,nominal_budget_fcfa:input.nominal_budget_fcfa});
+ return quoteBreakdown(unitPrice,price,'votenow_card',null,commercialPolicy(event,'votenow_card'));
 }
 async function spend(user,input,ip,authorization=null){
  if(!user.is_verified)throw failure('Un compte vérifié est nécessaire.',403);
@@ -95,12 +95,18 @@ async function spend(user,input,ip,authorization=null){
   const replay=await WalletPurchase.findOne({where:{request_key},transaction});
   if(replay){if(replay.user_id!==user.id||replay.fingerprint!==fingerprint)throw failure('Référence liée à un autre vote.',409);return Payment.findByPk(replay.payment_id,{transaction})}
   const {event,price}=await votePrice({event_id,candidate_id,votes_count:count,nominal_budget_fcfa:input.nominal_budget_fcfa},transaction);
-  if(price.gross!==expected||price.count!==count)throw Object.assign(failure('Le prix a changé. Actualisez le devis et confirmez le nouveau montant.',409),{code:'VOTE_QUOTE_CHANGED'});
-  if(wallet.balance_fcfa<price.gross)throw failure('Solde VoteNow Card insuffisant. Rechargez votre portefeuille.',422);
-  const payment=await Payment.create({event_id,candidate_id,wallet_user_id:user.id,voter_phone:user.phone||null,voter_name:user.full_name,amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,net_to_organizer:price.net,commission_rate_applied:price.rate,method:'votenow_card',status:'success',provider_ref:`wallet-${request_key}`,ip_address:ip},{transaction});
+  const {quoteBreakdown,commercialPolicy}=require('./votePricing');
+  const commercial=commercialPolicy(event,'votenow_card'),breakdown=quoteBreakdown(event.vote_price_fcfa,price,'votenow_card',null,commercial);
+  const debit=breakdown.total_debit_fcfa,supplement=breakdown.commercial_supplement_fcfa;
+  if(debit!==expected||price.count!==count)throw Object.assign(failure('Le prix a changé. Actualisez le devis et confirmez le nouveau montant.',409),{code:'VOTE_QUOTE_CHANGED'});
+  if(wallet.balance_fcfa<debit)throw failure('Solde VoteNow Card insuffisant. Rechargez votre portefeuille.',422);
+  const payment=await Payment.create({event_id,candidate_id,wallet_user_id:user.id,voter_phone:user.phone||null,voter_name:user.full_name,amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,net_to_organizer:price.net,commission_rate_applied:price.rate,commercial_supplement_amount:supplement,commercial_supplement_rate_applied:commercial.apply_card?commercial.rate_bps/100:0,
+   commercial_pricing_snapshot:{rate_bps:commercial.rate_bps,card_enabled:event.commercial_supplement_card_enabled===true,applied:commercial.apply_card,supplement_fcfa:supplement,nominal_fcfa:price.gross,commission_rate:price.rate,commission_fcfa:price.commission,net_to_organizer:price.net,payment_fee_fcfa:0},
+   method:'votenow_card',status:'pending',provider_ref:`wallet-${request_key}`,ip_address:ip},{transaction});
   if(card)await db.query('INSERT INTO wallet_card_vote_permits(payment_id,card_id,card_version) VALUES ($1,$2,$3)',
    {bind:[payment.id,card.id,card.version],transaction,logging:false});
-  await WalletEntry.create({wallet_id:wallet.id,amount_delta:-price.gross,balance_after:0,source_kind:'vote',source_id:payment.id},{transaction});
+  await WalletEntry.create({wallet_id:wallet.id,amount_delta:-debit,balance_after:0,source_kind:'vote',source_id:payment.id},{transaction});
+  await payment.update({status:'success'},{transaction});
   await Vote.bulkCreate(Array.from({length:count},()=>({payment_id:payment.id,event_id,candidate_id,quantity:1,ip_address:ip})),{transaction});
   await Candidate.increment({vote_count:count},{where:{id:candidate_id},transaction});
   await Event.increment({total_votes:count,total_collected:price.gross},{where:{id:event_id},transaction});

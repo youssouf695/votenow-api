@@ -21,6 +21,12 @@ function reason(value) {
   if (typeof value !== 'string' || value.trim().length<10 || value.length>1000) throw failure('Motif interne de 10 à 1 000 caractères requis');
   return value.trim();
 }
+function supplementRate(value) {
+  if (!['number','string'].includes(typeof value) || !/^\d{1,3}(\.\d{1,2})?$/.test(String(value)) || Number(value)>999.99) {
+    throw failure('Taux de supplément invalide');
+  }
+  return Number(value);
+}
 async function resolve(organizerId, campaignOverride=null, transaction) {
   const rows=await query(`SELECT s.default_rate,u.commission_rate_override FROM commercial_commission_settings s
     JOIN users u ON u.id=:organizer WHERE s.singleton`,{organizer:organizerId},transaction);
@@ -150,4 +156,36 @@ async function read(eventId,owner=null,page=1) {
       history:rows.slice(0,50),page:number,has_more:rows.length>50};
   });
 }
-module.exports={change,changeLocked,read,resolve,global,setGlobal,setOrganizer,organizer,rate};
+async function readSupplement(eventId) {
+  const id=uuid(eventId);
+  const [event]=await query(`SELECT id,commercial_supplement_rate,commercial_supplement_card_enabled,commission_rate FROM events WHERE id=:id`,{id});
+  if(!event)throw failure('Campagne introuvable',404);
+  const history=await query(`SELECT actor_id,actor_name,reason,created_at,details->'old_rate' AS old_rate,
+      details->'new_rate' AS new_rate,details->'old_card_enabled' AS old_card_enabled,
+      details->'new_card_enabled' AS new_card_enabled
+    FROM transaction_admin_actions WHERE entity_type='campaign_supplement' AND entity_id=:id
+      AND action='CAMPAIGN_SUPPLEMENT_CHANGED' ORDER BY id DESC LIMIT 50`,{id});
+  const tariff=await require('./votenowFees').mobileVoteTariff();
+  return {event_id:id,rate:Number(event.commercial_supplement_rate),card_enabled:event.commercial_supplement_card_enabled===true,
+    commission_rate:Number(event.commission_rate),mobile_fee_bps:Number(tariff.rate_bps),history};
+}
+async function setSupplement(eventId,actor,input={}) {
+  const id=uuid(eventId),next=supplementRate(input.rate),card=input.card_enabled;
+  if(typeof card!=='boolean')throw failure('Choisissez si le supplément s’applique aux votes Card.');
+  const why=reason(input.reason);
+  return db.transaction(async transaction=>{
+    const [before]=await query(`SELECT commercial_supplement_rate,commercial_supplement_card_enabled FROM events WHERE id=:id FOR UPDATE`,{id},transaction);
+    if(!before)throw failure('Campagne introuvable',404);
+    const oldRate=Number(before.commercial_supplement_rate),oldCard=before.commercial_supplement_card_enabled===true;
+    if(oldRate===next&&oldCard===card)return {event_id:id,rate:oldRate,card_enabled:oldCard,unchanged:true};
+    await query(`INSERT INTO transaction_admin_actions(actor_id,actor_name,action,entity_type,entity_id,reason,details)
+      VALUES(:actor,:name,'CAMPAIGN_SUPPLEMENT_CHANGED','campaign_supplement',:id,:reason,CAST(:details AS jsonb))`,
+      {actor:actor.id,name:actor.full_name,id,reason:why,details:JSON.stringify({old_rate:oldRate,new_rate:next,
+        old_card_enabled:oldCard,new_card_enabled:card})},transaction);
+    const [updated]=await query(`UPDATE events SET commercial_supplement_rate=:rate,
+      commercial_supplement_card_enabled=:card,updated_at=clock_timestamp() WHERE id=:id
+      RETURNING commercial_supplement_rate,commercial_supplement_card_enabled`,{id,rate:next,card},transaction);
+    return {event_id:id,rate:Number(updated.commercial_supplement_rate),card_enabled:updated.commercial_supplement_card_enabled};
+  });
+}
+module.exports={change,changeLocked,read,resolve,global,setGlobal,setOrganizer,organizer,rate,readSupplement,setSupplement};

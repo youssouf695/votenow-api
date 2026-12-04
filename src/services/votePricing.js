@@ -31,32 +31,48 @@ async function votePrice({event_id,candidate_id,votes_count,nominal_budget_fcfa}
   }
   const candidate=await Candidate.findOne({where:{id:candidate_id,event_id,is_active:true},...options});
   if (!candidate) throw failure('Candidat non disponible',409);
+  const [commercial]=await require('../config/database').query(`SELECT commercial_supplement_rate,commercial_supplement_card_enabled FROM events WHERE id=$1`,
+    {bind:[event_id],transaction,type:require('../config/database').QueryTypes.SELECT,logging:false});
+  Object.defineProperties(event,{
+    commercial_supplement_rate:{value:commercial?.commercial_supplement_rate??0,enumerable:false},
+    commercial_supplement_card_enabled:{value:commercial?.commercial_supplement_card_enabled===true,enumerable:false}
+  });
   const count=nominal_budget_fcfa===undefined ? voteInteger(votes_count,'Nombre de votes')
     : budgetVotes(event.vote_price_fcfa,nominal_budget_fcfa,maxVotes);
   return {unitPrice:event.vote_price_fcfa,price:amounts(event.vote_price_fcfa,count,event.commission_rate,maxVotes),event};
 }
 
-function quoteBreakdown(unitPrice,price,method,tariff) {
+function quoteBreakdown(unitPrice,price,method,tariff,commercial={rate_bps:0,apply_card:false}) {
   const card=method==='votenow_card';
+  const supplementRate=card&&!commercial.apply_card?0:Number(commercial.rate_bps||0);
+  const supplement=Number((BigInt(price.gross)*BigInt(supplementRate)+5000n)/10000n);
   if (!card) {
     const value=tariff?.rate_bps ?? process.env.VOTENOW_KPAY_VOTE_FEE_BPS ?? '500';
     const rate=Number(value);
     if (!/^\d{1,5}$/.test(value)||rate>10000) throw failure('Tarif de paiement VoteNow indisponible.',503);
     // Apply the rate once to the nominal total, rounding half a franc up.
     const fee=Number((BigInt(price.gross)*BigInt(rate)+5000n)/10000n);
-    const requested=price.gross+fee;
+    const requested=price.gross+fee+supplement;
     if (!Number.isSafeInteger(requested)||requested>MAX_MOBILE_AMOUNT) throw failure('Montant demandé supérieur au plafond du paiement mobile.',400);
     return {
       method,currency:'XAF',unit_price_fcfa:unitPrice,votes_count:price.count,nominal_fcfa:price.gross,
-      votenow_payment_fee_fcfa:fee,votenow_payment_fee_bps:rate,requested_amount_fcfa:requested,
+      votenow_payment_fee_fcfa:fee,commercial_supplement_fcfa:supplement,requested_amount_fcfa:requested,
       ...(tariff ? {votenow_fee_version_id:tariff.id} : {}),
       collection_fee_fcfa:null,total_debit_fcfa:null,confirmable:false
     };
   }
+  const debit=price.gross+supplement;
+  if(!Number.isSafeInteger(debit)||debit>2147483647)throw failure('Montant Card supérieur au plafond autorisé.',400);
   return {
     method,currency:'XAF',unit_price_fcfa:unitPrice,votes_count:price.count,nominal_fcfa:price.gross,
-    collection_fee_fcfa:0,total_debit_fcfa:price.gross,confirmable:true
+    commercial_supplement_fcfa:supplement,collection_fee_fcfa:0,total_debit_fcfa:debit,confirmable:true
   };
+}
+
+function commercialPolicy(event,method='mobile_money') {
+  const rate=Number(event.commercial_supplement_rate||0);
+  if(!Number.isFinite(rate)||rate<0||rate>999.99)throw failure('Configuration tarifaire indisponible.',503);
+  return {rate_bps:Math.round(rate*100),apply_card:method!=='votenow_card'||event.commercial_supplement_card_enabled===true};
 }
 
 function unavailableKpayTotal() {
@@ -74,4 +90,4 @@ function kpayVoteMode() {
   return null;
 }
 
-module.exports={votePrice,voteInteger,quoteBreakdown,unavailableKpayTotal,kpayVoteMode,budgetVotes,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT};
+module.exports={votePrice,voteInteger,quoteBreakdown,commercialPolicy,unavailableKpayTotal,kpayVoteMode,budgetVotes,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT};

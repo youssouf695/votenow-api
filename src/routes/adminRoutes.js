@@ -115,6 +115,11 @@ router.get('/events', [
  */
 router.get('/events/:eventId/commission', campaignCommission.getAdmin);
 router.patch('/events/:eventId/commission', campaignCommission.updateAdmin);
+router.get('/events/:eventId/commercial-supplement', [param('eventId').isUUID()], campaignCommission.getSupplement);
+router.patch('/events/:eventId/commercial-supplement',[
+  param('eventId').isUUID(),body('rate').isFloat({min:0,max:999.99}),body('card_enabled').isBoolean(),
+  body('reason').isString().isLength({min:10,max:1000})
+],campaignCommission.updateSupplement);
 router.get('/events/:eventId', [param('eventId').isUUID()], adminController.getEventDetails);
 
 router.put('/events/:eventId', [

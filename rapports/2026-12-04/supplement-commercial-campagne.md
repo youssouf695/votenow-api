@@ -1,0 +1,8 @@
+# Mission 50.2 — Supplément commercial
+
+- Ajout d’un taux par campagne (0 % initial) et d’un commutateur Card désactivé initialement. Configuration et historique motivé accessibles uniquement par les routes `/api/admin/events/:eventId/commercial-supplement`.
+- Devis Mobile Money : nominal + frais techniques existants + supplément. Card : nominal + supplément seulement si activé, sans frais techniques. Commission contractuelle et revenu organisateur restent calculés sur le nominal. Recharges, transferts et retraits ne changent pas.
+- Les montants et paramètres applicables sont figés au paiement; écritures grand livre séparées (`commercial_commission`, `commercial_supplement`, `payment_fee`). Le supplément n’est pas affecté au financement des frais. Les réponses organisateur excluent les champs internes; le devis votant ne renvoie que le montant facturé, sans taux ni réglage Card.
+- Interface administrateur par campagne avec aperçu externe/Card, modification motivée et historique; récapitulatif de vote distincte les frais techniques et le supplément. Prévisualisation comptable ajoutée au grand livre administratif.
+- Migration idempotente préparée, non appliquée à PostgreSQL partagé : `node scripts/migrate-commercial-supplement.js --apply` sous rôle propriétaire, avant le déploiement backend. Les campagnes existantes restent à 0 % / Card désactivée; les opérations déjà engagées conservent leur traitement.
+- Vérifications ciblées : arrondis et exemple 100 FCFA (commission 8 %, supplément 7 % : Mobile Money 112, Card 107 ou 100), test des validateurs de devis, `node --check`, ESLint ciblé et `git diff --check` réussis. Aucun paiement, déploiement ni migration partagée.
