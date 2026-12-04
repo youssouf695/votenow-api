@@ -21,6 +21,7 @@ router.delete('/beneficiaries/:id',authorize('organizer'),beneficiary.remove);
 router.post('/quote',authorize('organizer'),rateLimit({scope:'withdrawal-quote',limit:30,seconds:60,identify:req=>req.user.id}),withdrawalController.quoteWithdrawal);
 router.post('/authorization-code',authorize('organizer'),rateLimit({scope:'withdrawal-otp',limit:3,seconds:3600,identify:req=>req.user.id}),withdrawalController.requestWithdrawalOtp);
 router.get('/limits',authorize('organizer'),withdrawalController.getWithdrawalLimits);
+router.get('/available-funds',authorize('organizer'),withdrawalController.getAvailableFunds);
 
 // Routes pour organisateurs uniquement
 router.post('/', [

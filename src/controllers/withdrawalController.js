@@ -6,6 +6,7 @@ const review=require('../services/withdrawalReview');
 const sponsored = require('../services/sponsoredPayout');
 const { postWithdrawal } = require('../services/withdrawalJournal');
 const authorization=require('../services/withdrawalAuthorization');
+const campaignFunds=require('../services/campaignFunds');
 const {emailLanguage}=require('../templates/transactionalEmail');
 
 
@@ -52,13 +53,15 @@ exports.requestWithdrawal = async (req, res) => {
       if(beneficiary.phone!==selected.phone||beneficiary.method!==selected.method||beneficiary.full_name!==selected.full_name||new Date(beneficiary.verified_at).getTime()!==new Date(selected.verified_at).getTime())throw Object.assign(new Error('Bénéficiaire modifié. Actualisez.'),{status:409});
       const method = beneficiary.method, phone = beneficiary.phone;
       if (!['mtn_momo','orange_money'].includes(method)) throw Object.assign(new Error('Moyen de réception invalide.'), {status:400});
-      if (user.balance_fcfa < amount) throw Object.assign(new Error('Solde insuffisant'), { status: 400 });
       const pending = await Withdrawal.findOne({ where: { organizer_id: user.id, status: { [Op.in]: ['pending', 'processing'] } }, transaction });
       if (pending) throw Object.assign(new Error('Vous avez déjà une demande en cours.'), { status: 409 });
       if (req.body.event_id) {
         const event = await Event.findOne({ where: { id: req.body.event_id, organizer_id: user.id }, transaction });
         if (!event) throw Object.assign(new Error('Événement non trouvé'), { status: 404 });
+        if(!await campaignFunds.ready(transaction))throw Object.assign(new Error('Disponibilité isolée de cette campagne non activée.'),{status:503,code:'CAMPAIGN_FUNDS_UNAVAILABLE'});
       }
+      if(await campaignFunds.available(user.id,req.body.event_id||null,transaction)<amount)
+        throw Object.assign(new Error('Fonds disponibles insuffisants pour cette source.'),{status:409,code:'WITHDRAWAL_SOURCE_INSUFFICIENT'});
       const settings=await review.policy(transaction);
       const processing_mode=review.mode(settings,amount);
       const binding={actor_id:user.id,actor_kind:'organizer',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,amount,beneficiary_id:beneficiary.id,
@@ -75,7 +78,7 @@ exports.requestWithdrawal = async (req, res) => {
       return { withdrawal, new_balance: newBalance };
     });
     return res.status(201).json({ message: 'Demande de retrait enregistrée', ...result, withdrawal:publicWithdrawal(result.withdrawal) });
-  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Demande non enregistrée' }); }
+  } catch (error) { return res.status(error.status || 500).json({ error: error.status ? error.message : 'Demande non enregistrée',...(error.code?{code:error.code}:{}) }); }
 };
 
 exports.requestWithdrawalOtp=async(req,res)=>{
@@ -89,7 +92,9 @@ exports.requestWithdrawalOtp=async(req,res)=>{
   if(user.balance_fcfa<amount)throw Object.assign(new Error('Solde insuffisant.'),{status:409});
   const limits=await sponsored.limits(beneficiary.method);if(amount<limits.minimum||amount>limits.maximum)throw Object.assign(new Error('Montant hors des limites effectives du prestataire.'),{status:422});
   if(await Withdrawal.count({where:{organizer_id:user.id,status:{[Op.in]:['pending','processing']}}}))throw Object.assign(new Error('Une demande de retrait est déjà en cours.'),{status:409});
-  if(req.body.event_id){const event=await Event.findOne({where:{id:req.body.event_id,organizer_id:user.id},attributes:['id']});if(!event)throw Object.assign(new Error('Campagne non trouvée.'),{status:404});}
+  if(req.body.event_id){const event=await Event.findOne({where:{id:req.body.event_id,organizer_id:user.id},attributes:['id']});if(!event)throw Object.assign(new Error('Campagne non trouvée.'),{status:404});
+    if(!await campaignFunds.ready())throw Object.assign(new Error('Disponibilité isolée de cette campagne non activée.'),{status:503,code:'CAMPAIGN_FUNDS_UNAVAILABLE'});}
+  if(await campaignFunds.available(user.id,req.body.event_id||null)<amount)throw Object.assign(new Error('Fonds disponibles insuffisants pour cette source.'),{status:409,code:'WITHDRAWAL_SOURCE_INSUFFICIENT'});
   const quote=await withdrawalQuote(amount,beneficiary);
   if(req.body.expected_fee!==quote.fee||req.body.expected_net!==quote.net||req.body.expected_policy!==quote.policy)
     throw Object.assign(new Error('Le récapitulatif a changé. Actualisez avant de confirmer.'),{status:409});
@@ -102,6 +107,11 @@ exports.requestWithdrawalOtp=async(req,res)=>{
     processing_mode:review.mode(await review.policy(),amount)});
  }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Envoi du code temporairement indisponible.',code:error.code||'WITHDRAWAL_OTP_UNAVAILABLE'});}
 };
+
+exports.getAvailableFunds=async(req,res)=>{try{
+ const funds=await campaignFunds.positions(req.user.id);
+ res.set('Cache-Control','no-store').json(funds);
+}catch(error){res.status(error.status||503).json({error:error.status?error.message:'Disponibilités indisponibles.',code:error.code||'WITHDRAWAL_FUNDS_UNAVAILABLE'});}};
 
 // ==================== 2. HISTORIQUE DES RETRAITS ====================
 exports.getMyWithdrawals = async (req, res) => {

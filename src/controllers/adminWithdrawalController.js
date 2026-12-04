@@ -5,6 +5,7 @@ const authCode=require('../services/withdrawalAuthorization');
 const sponsored=require('../services/sponsoredPayout');
 const {postWithdrawal}=require('../services/withdrawalJournal');
 const review=require('../services/withdrawalReview');
+const campaignFunds=require('../services/campaignFunds');
 const {emailLanguage}=require('../templates/transactionalEmail');
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one=async(...args)=>(await read(...args))[0];
@@ -30,7 +31,9 @@ exports.sendInitiationCode=async(req,res)=>{try{
  if(await Withdrawal.count({where:{organizer_id:organizer.id,status:['pending','processing']}}))throw fail('Un retrait est déjà en cours pour cet organisateur.',409);
  const quote=await asQuote(amount,recipient);
  const eventId=req.body.event_id||null;
- if(eventId){const [event]=await read('SELECT id FROM events WHERE id=$1 AND organizer_id=$2',[eventId,organizer.id]);if(!event)throw fail('Campagne introuvable pour cet organisateur.',404);}
+ if(eventId){const [event]=await read('SELECT id FROM events WHERE id=$1 AND organizer_id=$2',[eventId,organizer.id]);if(!event)throw fail('Campagne introuvable pour cet organisateur.',404);
+   if(!await campaignFunds.ready())throw fail('Disponibilité isolée de cette campagne non activée.',503,'CAMPAIGN_FUNDS_UNAVAILABLE');}
+ if(await campaignFunds.available(organizer.id,eventId)<amount)throw fail('Fonds disponibles insuffisants pour cette source.',409,'WITHDRAWAL_SOURCE_INSUFFICIENT');
  const limits=await sponsored.limits(recipient.method);if(amount<limits.minimum||amount>limits.maximum)throw fail('Montant hors des limites effectives du prestataire.',422);
  const challenge=await authCode.issue(binding(req.user,organizer,recipient,amount,eventId,reason,quote));
  try{await authCode.sendChallenge(challenge,req.user,{language:emailLanguage(req),kind:'adminWithdrawalAuthorization'});}catch(error){await authCode.discard(challenge.id);throw error;}
@@ -64,6 +67,7 @@ exports.createForOrganizer=async(req,res)=>{try{
   const currentRecipient=await WithdrawalBeneficiary.findOne({where:{id:recipient.id,user_id:organizer.id,deleted_at:null},transaction,lock:transaction.LOCK.UPDATE});
   if(!currentRecipient?.verified_at||currentRecipient.phone!==recipient.phone||currentRecipient.full_name!==recipient.full_name||new Date(currentRecipient.verified_at).getTime()!==new Date(recipient.verified_at).getTime())throw fail('Bénéficiaire modifié. Actualisez.',409);
   if(Number(lockedOrganizer.balance_fcfa)<amount)throw fail('Solde organisateur insuffisant.',409,'WITHDRAWAL_BALANCE_INSUFFICIENT');
+  if(await campaignFunds.available(organizer.id,eventId,transaction)<amount)throw fail('Fonds disponibles insuffisants pour cette source.',409,'WITHDRAWAL_SOURCE_INSUFFICIENT');
   if(await Withdrawal.count({where:{organizer_id:organizer.id,status:['pending','processing']},transaction}))throw fail('Un retrait est déjà en cours.',409);
   await authCode.consume(id,req.body.otp_code,bound,transaction);
   const settings=await review.policy(transaction);

@@ -2,6 +2,7 @@ const db = require('../config/database');
 const card = require('./walletCard');
 const secrets = require('./cardSecrets');
 const wallet = require('./wallet');
+const campaignFunds = require('./campaignFunds');
 const {WalletEntry} = require('../models/Wallet');
 const {isIP} = require('node:net');
 
@@ -34,26 +35,37 @@ async function vote(input,ip,user) {
 }
 
 async function transferState(user) {
-  const owner = await one(`SELECT u.balance_fcfa AS available,w.balance_fcfa AS card_balance
+  const owner = await one(`SELECT u.balance_fcfa,w.balance_fcfa AS card_balance
     FROM users u JOIN wallet_accounts w ON w.user_id=u.id
     WHERE u.id=$1 AND u.role='organizer' AND u.is_verified`,[user.id]);
   if (!owner) throw failure('CARD_TRANSFER_FORBIDDEN',403);
   const settings = await card.policy();
-  const history = await read('SELECT amount,created_at FROM wallet_internal_transfers WHERE organizer_id=$1 ORDER BY created_at DESC LIMIT 20',[user.id]);
-  return {available:owner.available,card_balance:owner.card_balance,min:settings.transfer_min,max:settings.transfer_max,history};
+  const isolation=await campaignFunds.ready();
+  const funds=await campaignFunds.positions(user.id);
+  const history = isolation
+    ? await read(`SELECT t.amount,t.event_id,e.title AS campaign_title,t.created_at FROM wallet_internal_transfers t
+      LEFT JOIN events e ON e.id=t.event_id WHERE t.organizer_id=$1 ORDER BY t.created_at DESC LIMIT 20`,[user.id])
+    : await read(`SELECT amount,NULL::uuid AS event_id,NULL::text AS campaign_title,created_at
+      FROM wallet_internal_transfers WHERE organizer_id=$1 ORDER BY created_at DESC LIMIT 20`,[user.id]);
+  return {available:funds.global,card_balance:owner.card_balance,campaigns:funds.campaigns,min:settings.transfer_min,max:settings.transfer_max,history};
 }
 
 async function transfer(user,input) {
   const reference = wallet.uuid(input.request_id);
   const amount = input.amount;
+  const eventId=input.event_id==null||input.event_id===''?null:wallet.uuid(input.event_id);
   if (!Number.isSafeInteger(amount)||amount<1||input.confirmed!==true) throw failure('CARD_TRANSFER_INVALID');
   return db.transaction(async transaction => {
     const account = await wallet.account(user,transaction);
     const owner = await one("SELECT balance_fcfa FROM users WHERE id=$1 AND role='organizer' AND is_verified FOR UPDATE",[user.id],transaction);
     if (!owner) throw failure('CARD_TRANSFER_FORBIDDEN',403);
-    const prior = await one('SELECT organizer_id,amount,created_at FROM wallet_internal_transfers WHERE id=$1',[reference],transaction);
+    const isolation=await campaignFunds.ready(transaction);
+    if(eventId&&!isolation)throw failure('CAMPAIGN_FUNDS_UNAVAILABLE',503);
+    const prior = isolation
+      ? await one('SELECT organizer_id,amount,event_id,created_at FROM wallet_internal_transfers WHERE id=$1',[reference],transaction)
+      : await one('SELECT organizer_id,amount,NULL::uuid AS event_id,created_at FROM wallet_internal_transfers WHERE id=$1',[reference],transaction);
     if (prior) {
-      if (prior.organizer_id!==user.id || prior.amount!==amount) throw failure('CARD_TRANSFER_CONFLICT',409);
+      if (prior.organizer_id!==user.id || prior.amount!==amount || (prior.event_id||null)!==eventId) throw failure('CARD_TRANSFER_CONFLICT',409);
       return {amount,created_at:prior.created_at};
     }
     const [settings,book] = await Promise.all([
@@ -63,10 +75,14 @@ async function transfer(user,input) {
           AND tgenabled IN ('O','A')) AS ready`,[],transaction)
     ]);
     if (!book.ready) throw failure('CARD_UNAVAILABLE',503);
-    if (amount<settings.transfer_min || amount>settings.transfer_max || amount>owner.balance_fcfa || Number(account.balance_fcfa)+amount>2147483647)
+    const available=await campaignFunds.available(user.id,eventId,transaction);
+    if (amount<settings.transfer_min || amount>settings.transfer_max || amount>available || Number(account.balance_fcfa)+amount>2147483647)
       throw failure('CARD_TRANSFER_INVALID',422);
-    const receipt = await one(`INSERT INTO wallet_internal_transfers(id,organizer_id,wallet_id,amount)
-      VALUES($1,$2,$3,$4) RETURNING amount,created_at`,[reference,user.id,account.id,amount],transaction);
+    const receipt = eventId
+      ? await one(`INSERT INTO wallet_internal_transfers(id,organizer_id,wallet_id,amount,event_id)
+        VALUES($1,$2,$3,$4,$5) RETURNING amount,event_id,created_at`,[reference,user.id,account.id,amount,eventId],transaction)
+      : await one(`INSERT INTO wallet_internal_transfers(id,organizer_id,wallet_id,amount)
+        VALUES($1,$2,$3,$4) RETURNING amount,created_at`,[reference,user.id,account.id,amount],transaction);
     await WalletEntry.create({wallet_id:account.id,amount_delta:amount,balance_after:0,
       source_kind:'internal_transfer',source_id:reference},{transaction});
     return receipt;

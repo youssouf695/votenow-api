@@ -1,0 +1,6 @@
+# Recharge interne et fonds par campagne — Mission 50.1
+
+- VoteNow Card propose les modes externe (devis/frais/prestataire existants inchangés) et interne. Le transfert interne existant reste atomique, idempotent et sans frais ni appel prestataire ; il présente la source, les soldes disponibles et les soldes après transfert.
+- Le journal financier reçoit une allocation par campagne lors des nouveaux votes confirmés. Les réservations/rejets/retraits et transferts Card débitent la source correspondante ; les contrôles API et déclencheurs DB interdisent de dépasser ce disponible. Les retraits globaux ne peuvent entamer les allocations de campagne.
+- Aucun historique n’est réattribué : les soldes préexistants restent globaux. La migration `node scripts/migrate-campaign-fund-isolation.js --apply` est préparée mais non appliquée à la base partagée ; la sélection campagne reste donc désactivée jusqu’à son application et au déploiement coordonné. Les opérations globales restent compatibles avant migration.
+- Contrôles ciblés : calcul simulé global/campagnes, syntaxe backend, ESLint ciblé (0 erreur, avertissements de dépendances d’effets préexistants), `git diff --check`. Aucun paiement/retrait réel, migration partagée, push ou déploiement.
