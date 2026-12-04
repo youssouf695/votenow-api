@@ -8,7 +8,7 @@ const {hash, dispatch, failure, reconcileDeposit} = require('../services/kpayOpe
 const kpay = require('../services/kpayClient');
 const {getConfig} = require('../config/kpay');
 const {mobileVoteTariff} = require('../services/votenowFees');
-const {votePrice,quoteBreakdown,commercialPolicy,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
+const {votePrice,quoteBreakdown,commercialPolicy,publicVoteQuote,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
 const {networks,depositHealth}=require('../services/paymentProviders/mobileHealth');
 const mobileMethod='mobile_money';
 const providerReview=operation=>['UNKNOWN','RECONCILIATION','AWAITING_DETAILS'].includes(operation?.status);
@@ -61,8 +61,7 @@ async function responseFor(operation) {
         status: payment.status,
         amount: payment.amount_fcfa,
         requested_amount_fcfa: current.expected_amount,
-        commercial_supplement_fcfa: payment.commercial_supplement_amount,
-        votenow_payment_fee_fcfa: current.pricing_snapshot?.votenow_payment_fee_fcfa ?? null,
+        fees_fcfa: current.expected_amount-payment.amount_fcfa,
         votes_count: payment.votes_count,
         candidate: candidate?.name,
         method: payment.method,
@@ -88,7 +87,7 @@ exports.quoteVote = async (req,res) => {
         const provider=mode&&req.body.voter_phone&&process.env.PAYMENT_PROVIDER_MANAGER_ENABLED==='true'
             ? await selectVoteProvider(mode==='sandbox'?'sandbox':'production',price.gross,normalizePhone(req.body.voter_phone),req.body.rail||null,tariff?.rate_bps??Number(process.env.VOTENOW_KPAY_VOTE_FEE_BPS??500),supplement)
             : null;
-        const quote=quoteBreakdown(unitPrice,price,mobileMethod,provider?.rate==null?tariff:{...tariff,rate_bps:provider.rate},{...commercial,apply_card:false});
+        const quote=publicVoteQuote(quoteBreakdown(unitPrice,price,mobileMethod,provider?.rate==null?tariff:{...tariff,rate_bps:provider.rate},{...commercial,apply_card:false}));
         return res.set('Cache-Control','no-store').json({
             ...quote,
             budget_fcfa:req.body.nominal_budget_fcfa===undefined?price.gross:Number(req.body.nominal_budget_fcfa),
@@ -295,8 +294,7 @@ exports.checkPaymentStatus = async (req, res) => {
             status: refreshedPayment.status,
             amount: refreshedPayment.amount_fcfa,
             requested_amount_fcfa: refreshedOperation?.expected_amount ?? null,
-            commercial_supplement_fcfa: refreshedPayment.commercial_supplement_amount,
-            votenow_payment_fee_fcfa: refreshedOperation?.pricing_snapshot?.votenow_payment_fee_fcfa ?? null,
+            fees_fcfa: refreshedOperation?Math.max(0,refreshedOperation.expected_amount-refreshedPayment.amount_fcfa):Number(refreshedPayment.commercial_supplement_amount||0),
             votes_count: refreshedPayment.votes_count,
             candidate: payment.candidate?.name,
             method: refreshedPayment.method,

@@ -9,7 +9,7 @@ router.post('/public-card/quote',publicLimit('card-public-quote',60),run(async r
 router.post('/public-card/vote',publicLimit('card-public-pin',15),run(async req=>{
  const payment=await payments.vote(req.body,req.ip);
  return {status:payment.status,amount:payment.amount_fcfa,nominal_fcfa:payment.amount_fcfa,
-  total_debit_fcfa:payment.amount_fcfa+Number(payment.commercial_supplement_amount||0),votes_count:payment.votes_count};
+  fees_fcfa:Number(payment.commercial_supplement_amount||0),total_debit_fcfa:payment.amount_fcfa+Number(payment.commercial_supplement_amount||0),votes_count:payment.votes_count};
 }));
 router.use(auth);
 router.use(rateLimit({scope:'wallet',limit:120,seconds:60,identify:req=>req.user.id}));

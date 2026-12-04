@@ -75,6 +75,13 @@ function commercialPolicy(event,method='mobile_money') {
   return {rate_bps:Math.round(rate*100),apply_card:method!=='votenow_card'||event.commercial_supplement_card_enabled===true};
 }
 
+function publicVoteQuote(quote) {
+  const common={method:quote.method,currency:quote.currency,unit_price_fcfa:quote.unit_price_fcfa,
+    votes_count:quote.votes_count,nominal_fcfa:quote.nominal_fcfa,confirmable:quote.confirmable};
+  if(quote.method==='votenow_card')return {...common,fees_fcfa:quote.total_debit_fcfa-quote.nominal_fcfa,total_debit_fcfa:quote.total_debit_fcfa};
+  return {...common,fees_fcfa:quote.requested_amount_fcfa-quote.nominal_fcfa,requested_amount_fcfa:quote.requested_amount_fcfa};
+}
+
 function unavailableKpayTotal() {
   return failure('Le paiement mobile est indisponible.',503,'PAYMENT_UNAVAILABLE');
 }
@@ -90,4 +97,4 @@ function kpayVoteMode() {
   return null;
 }
 
-module.exports={votePrice,voteInteger,quoteBreakdown,commercialPolicy,unavailableKpayTotal,kpayVoteMode,budgetVotes,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT};
+module.exports={votePrice,voteInteger,quoteBreakdown,commercialPolicy,publicVoteQuote,unavailableKpayTotal,kpayVoteMode,budgetVotes,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT};

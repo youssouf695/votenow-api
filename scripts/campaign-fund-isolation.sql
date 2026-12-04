@@ -22,7 +22,7 @@ CREATE TRIGGER financial_book_campaign_allocation AFTER INSERT ON financial_book
   FOR EACH ROW EXECUTE FUNCTION vn_book_campaign_allocation();
 
 CREATE OR REPLACE FUNCTION vn_book_withdrawal() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-DECLARE item withdrawals%ROWTYPE; op kpay_operations%ROWTYPE; selection jsonb; campaign_available numeric; campaign_scoped boolean;
+DECLARE item withdrawals%ROWTYPE; op kpay_operations%ROWTYPE; selection jsonb; campaign_available numeric; campaign_scoped boolean; global_available numeric;
 BEGIN
   SELECT * INTO STRICT item FROM withdrawals WHERE id=NEW.withdrawal_id;
   SELECT * INTO op FROM kpay_operations WHERE id=NEW.operation_id;

@@ -64,9 +64,9 @@ async function quoteVote(user,input) {
 }
 async function publicQuoteVote(input) {
  const event_id=uuid(input.event_id),candidate_id=uuid(input.candidate_id);
- const {votePrice,quoteBreakdown,commercialPolicy}=require('./votePricing');
+ const {votePrice,quoteBreakdown,commercialPolicy,publicVoteQuote}=require('./votePricing');
  const {unitPrice,price,event}=await votePrice({event_id,candidate_id,votes_count:input.votes_count,nominal_budget_fcfa:input.nominal_budget_fcfa});
- return quoteBreakdown(unitPrice,price,'votenow_card',null,commercialPolicy(event,'votenow_card'));
+ return publicVoteQuote(quoteBreakdown(unitPrice,price,'votenow_card',null,commercialPolicy(event,'votenow_card')));
 }
 async function spend(user,input,ip,authorization=null){
  if(!user.is_verified)throw failure('Un compte vérifié est nécessaire.',403);

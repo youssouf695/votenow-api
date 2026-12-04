@@ -4,7 +4,7 @@ const {join}=require('node:path');
 
 async function migrate(transaction){
  await db.query("SET LOCAL lock_timeout='4s'",{transaction,logging:false});
- const [[state]]=await db.query(`SELECT to_regclass('financial_book') IS NOT NULL AS book,
+ const [state]=await db.query(`SELECT to_regclass('financial_book') IS NOT NULL AS book,
    to_regclass('financial_journal_entries') IS NOT NULL AS withdrawals,
    to_regclass('wallet_internal_transfers') IS NOT NULL AS transfers,
    EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass('payments') AND tgname='financial_book_vote' AND tgenabled IN ('O','A')) AS vote_trigger,
