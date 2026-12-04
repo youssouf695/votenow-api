@@ -11,8 +11,13 @@ const invalid = message => Object.assign(new Error(message), {status: 400});
 const rails = ['mtn_momo', 'orange_money'];
 const directions = ['deposit', 'payout'];
 const view = `
- SELECT c.*, a.provider_code,a.account_key,a.environment,a.enabled AS account_enabled,p.enabled AS provider_enabled, h.failures,h.suspended_until,h.updated_at AS health_updated_at, config.cooldown_seconds,config.failure_threshold
+ SELECT c.*, coalesce(service_rank.priority,c.priority) AS service_priority,
+   a.provider_code,a.account_key,a.environment,a.enabled AS account_enabled,p.enabled AS provider_enabled,
+   h.failures,h.suspended_until,h.updated_at AS health_updated_at, config.cooldown_seconds,config.failure_threshold
  FROM provider_capabilities c JOIN provider_accounts a ON a.id=c.account_id JOIN payment_providers p ON p.code=a.provider_code
+ LEFT JOIN (SELECT a.provider_code,c.direction,min(c.priority) AS priority
+   FROM provider_capabilities c JOIN provider_accounts a ON a.id=c.account_id GROUP BY a.provider_code,c.direction) service_rank
+   ON service_rank.provider_code=a.provider_code AND service_rank.direction=c.direction
  LEFT JOIN provider_runtime_health h ON h.capability_id=c.id
  CROSS JOIN provider_routing_policy config
 `;
@@ -52,9 +57,11 @@ function createManager(adapters = {kpay,campay}) {
       WHERE a.environment=:environment AND c.direction=:direction AND (:exactNet OR :priceCustomer OR :amount BETWEEN c.min_amount AND c.max_amount)
         AND p.enabled AND a.enabled AND c.enabled AND (:rail IS NULL OR c.rail=:rail)
         AND (:capabilityId IS NULL OR c.id=:capabilityId)
-      ORDER BY c.priority,a.provider_code,a.account_key,c.rail
+      ORDER BY service_priority,a.provider_code,a.account_key,c.rail
     `,{environment,direction,amount,rail,capabilityId,exactNet,priceCustomer:customerFees!==null});
-    if(!simulation)rows.sort((a,b)=>runtime.routingHealth(a).effective_priority-runtime.routingHealth(b).effective_priority);
+    if(simulation)rows.sort((a,b)=>a.service_priority-b.service_priority);
+    else rows.sort((a,b)=>runtime.routingHealth({...a,priority:a.service_priority??a.priority}).effective_priority-
+      runtime.routingHealth({...b,priority:b.service_priority??b.priority}).effective_priority);
     for(const route of rows) {
       if(!simulation&&runtime.routingHealth(route).suspended)continue;
       const driver=Object.hasOwn(adapters,route.provider_code)&&adapters[route.provider_code];
@@ -212,8 +219,9 @@ const list = async () => {
   }
   const accountsWithActivity=accounts.map(account=>({...account,operator_activity:activityByAccount.get(account.id)||{}}));
   const enriched=await Promise.all(capabilities.map(async row=>{
-    const health=runtime.routingHealth(row);
-    if(!row.enabled||!row.provider_enabled||!row.account_enabled||health.suspended)return {...row,...health,operational:'unavailable'};
+    const servicePriority=row.service_priority??row.priority;
+    const health=runtime.routingHealth({...row,priority:servicePriority});
+    if(!row.enabled||!row.provider_enabled||!row.account_enabled||health.suspended)return {...row,...health,priority:servicePriority,operational:'unavailable'};
     const driver=row.provider_code==='campay'?campay:kpay;
     let operational='unknown';
     try{
@@ -221,7 +229,7 @@ const list = async () => {
       else if(row.provider_code==='kpay')operational=await driver.health(row);
       else if(row.direction==='payout'&&!row.exact_net_confirmed)operational='unavailable';
     }catch{}
-    return {...row,...health,operational};
+    return {...row,...health,priority:servicePriority,operational};
   }));
   return {providers,accounts:accountsWithActivity,capabilities:enriched,tariffs,fees,policy};
 };
@@ -267,14 +275,14 @@ async function update(actor,kind,id,input) {
   });
 }
 async function reorder(actor,code,input) {
-  payload(input,['position','reason']);
-  if(!validInt(input.position,1))throw invalid('Position invalide');
+  payload(input,['direction','position','reason']);
+  if(!directions.includes(input.direction)||!validInt(input.position,1))throw invalid('Service ou position invalide');
   return db.transaction(async tx=>{
     await query('SELECT pg_advisory_xact_lock(82114740)',{},tx);
     const rows=await query(`SELECT p.id,p.code,min(c.priority) AS priority
       FROM payment_providers p JOIN provider_accounts a ON a.provider_code=p.code
-      JOIN provider_capabilities c ON c.account_id=a.id
-      GROUP BY p.id,p.code ORDER BY min(c.priority),p.code`,{},tx);
+      JOIN provider_capabilities c ON c.account_id=a.id AND c.direction=:direction
+      GROUP BY p.id,p.code ORDER BY min(c.priority),p.code`,{direction:input.direction},tx);
     const index=rows.findIndex(row=>row.code===code);
     if(index<0||input.position>rows.length)throw invalid('Position ou fournisseur invalide');
     const before=rows.map(row=>({code:row.code,priority:row.priority}));
@@ -283,9 +291,10 @@ async function reorder(actor,code,input) {
     const after=rows.map((row,index)=>({code:row.code,priority:index+1}));
     await query(`UPDATE provider_capabilities c SET priority=r.priority
       FROM provider_accounts a, jsonb_to_recordset(CAST(:ranks AS jsonb)) AS r(code text,priority integer)
-      WHERE c.account_id=a.id AND a.provider_code=r.code AND c.priority<>r.priority`,{ranks:JSON.stringify(after)},tx);
-    await audit(actor,'PROVIDER_PRIORITY_REORDERED',provider.id,{reason:input.reason,before,after},tx);
-    return after;
+      WHERE c.account_id=a.id AND a.provider_code=r.code AND c.direction=:direction AND c.priority<>r.priority`,
+      {ranks:JSON.stringify(after),direction:input.direction},tx);
+    await audit(actor,'PROVIDER_PRIORITY_REORDERED',provider.id,{reason:input.reason,direction:input.direction,before,after},tx);
+    return {direction:input.direction,ranking:after};
   });
 }
 
