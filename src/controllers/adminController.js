@@ -354,10 +354,16 @@ exports.getEventDetails = async (req, res) => {
     });
     if (!event) return res.status(404).json({ error: 'Campagne introuvable' });
     const bind=[event.id], options={bind,type:sequelize.QueryTypes.SELECT};
+    const supplementSchema=require('../services/commercialSupplementSchema');
+    const supplementState=await supplementSchema.inspect();
+    const supplementMode=supplementSchema.state(supplementState.columnCount,supplementState.ready);
+    if(supplementMode==='incomplete')throw supplementSchema.unavailable();
+    const supplementSchemaReady=supplementMode==='ready';
+    const supplementColumn=supplementSchemaReady?'coalesce(sum(commercial_supplement_amount),0)':'0::bigint';
     const [[finance],candidates,contracts]=await Promise.all([
       sequelize.query(`SELECT coalesce(sum(net_to_organizer),0) AS organizer_revenue,
         coalesce(sum(commission_amount),0) AS commissions,
-        coalesce(sum(commercial_supplement_amount),0) AS commercial_supplements
+        ${supplementColumn} AS commercial_supplements
         FROM payments WHERE event_id=$1 AND status='success'`,options),
       sequelize.query(`SELECT id,name,number,vote_count,is_active,count(*) OVER() AS total FROM candidates
         WHERE event_id=$1 ORDER BY vote_count DESC,number NULLS LAST,id LIMIT 25 OFFSET $2`,

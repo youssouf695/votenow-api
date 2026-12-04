@@ -31,11 +31,17 @@ async function votePrice({event_id,candidate_id,votes_count,nominal_budget_fcfa}
   }
   const candidate=await Candidate.findOne({where:{id:candidate_id,event_id,is_active:true},...options});
   if (!candidate) throw failure('Candidat non disponible',409);
-  const [commercial]=await require('../config/database').query(`SELECT commercial_supplement_rate,commercial_supplement_card_enabled FROM events WHERE id=$1`,
-    {bind:[event_id],transaction,type:require('../config/database').QueryTypes.SELECT,logging:false});
+  const supplementSchema=require('./commercialSupplementSchema');
+  const supplementState=await supplementSchema.inspect(transaction);
+  const supplementStatus=supplementSchema.state(supplementState.columnCount,supplementState.ready);
+  if(supplementStatus==='incomplete')throw supplementSchema.unavailable();
+  const supplementSchemaReady=supplementStatus==='ready';
+  const [commercial]=supplementSchemaReady?await require('../config/database').query(`SELECT commercial_supplement_rate,commercial_supplement_card_enabled FROM events WHERE id=$1`,
+    {bind:[event_id],transaction,type:require('../config/database').QueryTypes.SELECT,logging:false}):[null];
   Object.defineProperties(event,{
     commercial_supplement_rate:{value:commercial?.commercial_supplement_rate??0,enumerable:false},
-    commercial_supplement_card_enabled:{value:commercial?.commercial_supplement_card_enabled===true,enumerable:false}
+    commercial_supplement_card_enabled:{value:commercial?.commercial_supplement_card_enabled===true,enumerable:false},
+    commercial_supplement_schema_ready:{value:supplementSchemaReady,enumerable:false}
   });
   const count=nominal_budget_fcfa===undefined ? voteInteger(votes_count,'Nombre de votes')
     : budgetVotes(event.vote_price_fcfa,nominal_budget_fcfa,maxVotes);
@@ -70,6 +76,7 @@ function quoteBreakdown(unitPrice,price,method,tariff,commercial={rate_bps:0,app
 }
 
 function commercialPolicy(event,method='mobile_money') {
+  if(event.commercial_supplement_schema_ready===false)return {rate_bps:0,apply_card:false};
   const rate=Number(event.commercial_supplement_rate||0);
   if(!Number.isFinite(rate)||rate<0||rate>999.99)throw failure('Configuration tarifaire indisponible.',503);
   return {rate_bps:Math.round(rate*100),apply_card:method!=='votenow_card'||event.commercial_supplement_card_enabled===true};

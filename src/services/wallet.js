@@ -100,9 +100,10 @@ async function spend(user,input,ip,authorization=null){
   const debit=breakdown.total_debit_fcfa,supplement=breakdown.commercial_supplement_fcfa;
   if(debit!==expected||price.count!==count)throw Object.assign(failure('Le prix a changé. Actualisez le devis et confirmez le nouveau montant.',409),{code:'VOTE_QUOTE_CHANGED'});
   if(wallet.balance_fcfa<debit)throw failure('Solde VoteNow Card insuffisant. Rechargez votre portefeuille.',422);
-  const payment=await Payment.create({event_id,candidate_id,wallet_user_id:user.id,voter_phone:user.phone||null,voter_name:user.full_name,amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,net_to_organizer:price.net,commission_rate_applied:price.rate,commercial_supplement_amount:supplement,commercial_supplement_rate_applied:commercial.apply_card?commercial.rate_bps/100:0,
+  const supplementSchema=require('./commercialSupplementSchema');
+  const payment=await supplementSchema.createPayment(Payment,{event_id,candidate_id,wallet_user_id:user.id,voter_phone:user.phone||null,voter_name:user.full_name,amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,net_to_organizer:price.net,commission_rate_applied:price.rate,commercial_supplement_amount:supplement,commercial_supplement_rate_applied:commercial.apply_card?commercial.rate_bps/100:0,
    commercial_pricing_snapshot:{rate_bps:commercial.rate_bps,card_enabled:event.commercial_supplement_card_enabled===true,applied:commercial.apply_card,supplement_fcfa:supplement,nominal_fcfa:price.gross,commission_rate:price.rate,commission_fcfa:price.commission,net_to_organizer:price.net,payment_fee_fcfa:0},
-   method:'votenow_card',status:'pending',provider_ref:`wallet-${request_key}`,ip_address:ip},{transaction});
+   method:'votenow_card',status:'pending',provider_ref:`wallet-${request_key}`,ip_address:ip},{transaction},event.commercial_supplement_schema_ready);
   if(card)await db.query('INSERT INTO wallet_card_vote_permits(payment_id,card_id,card_version) VALUES ($1,$2,$3)',
    {bind:[payment.id,card.id,card.version],transaction,logging:false});
   await WalletEntry.create({wallet_id:wallet.id,amount_delta:-debit,balance_after:0,source_kind:'vote',source_id:payment.id},{transaction});

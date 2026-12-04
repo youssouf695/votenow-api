@@ -157,6 +157,9 @@ async function read(eventId,owner=null,page=1) {
   });
 }
 async function readSupplement(eventId) {
+  if (!await require('../services/commercialSupplementSchema').available()) {
+    throw require('../services/commercialSupplementSchema').unavailable();
+  }
   const id=uuid(eventId);
   const [event]=await query(`SELECT id,commercial_supplement_rate,commercial_supplement_card_enabled,commission_rate FROM events WHERE id=:id`,{id});
   if(!event)throw failure('Campagne introuvable',404);
@@ -170,6 +173,9 @@ async function readSupplement(eventId) {
     commission_rate:Number(event.commission_rate),mobile_fee_bps:Number(tariff.rate_bps),history};
 }
 async function setSupplement(eventId,actor,input={}) {
+  if (!await require('../services/commercialSupplementSchema').available()) {
+    throw require('../services/commercialSupplementSchema').unavailable();
+  }
   const id=uuid(eventId),next=supplementRate(input.rate),card=input.card_enabled;
   if(typeof card!=='boolean')throw failure('Choisissez si le supplément s’applique aux votes Card.');
   const why=reason(input.reason);

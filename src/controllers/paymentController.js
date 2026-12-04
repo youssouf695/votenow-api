@@ -11,6 +11,7 @@ const {mobileVoteTariff} = require('../services/votenowFees');
 const {votePrice,quoteBreakdown,commercialPolicy,publicVoteQuote,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
 const {networks,depositHealth}=require('../services/paymentProviders/mobileHealth');
 const mobileMethod='mobile_money';
+const commercialSupplementSchema=require('../services/commercialSupplementSchema');
 const providerReview=operation=>['UNKNOWN','RECONCILIATION','AWAITING_DETAILS'].includes(operation?.status);
 
 async function publicNetworks(mode,amount=null) {
@@ -206,7 +207,7 @@ exports.initiatePayment = async (req, res) => {
                 const current=await votePrice(selection,transaction,MAX_MOBILE_VOTES);
                 const {quote,policy}=verifyQuote(current,await mobileVoteTariff(transaction));
                 const {price}=current;
-                await Payment.create({
+                await commercialSupplementSchema.createPayment(Payment,{
                     id:paymentId,event_id,candidate_id,voter_phone:phone,
                     voter_name:typeof req.body.voter_name==='string'?req.body.voter_name.trim().slice(0,150):null,
                     amount_fcfa:price.gross,votes_count:price.count,commission_amount:price.commission,
@@ -218,7 +219,7 @@ exports.initiatePayment = async (req, res) => {
                         commission_rate:price.rate,commission_fcfa:price.commission,net_to_organizer:price.net,
                         payment_fee_fcfa:quote.votenow_payment_fee_fcfa},
                     method:provider.rail,status:'pending',ip_address:req.ip
-                },{transaction});
+                },{transaction},current.event.commercial_supplement_schema_ready);
                 return KpayOperation.create({
                     kind:'DEPOSIT',domain_id:paymentId,request_key:request_id,external_id:externalId,fingerprint,
                     environment,expected_amount:quote.requested_amount_fcfa,status:'CREATED',

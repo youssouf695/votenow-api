@@ -1,5 +1,7 @@
 const app = require('./src/app');
 const sequelize = require('./src/config/database');
+const Payment = require('./src/models/Payment');
+const supplementSchema = require('./src/services/commercialSupplementSchema');
 const env = require('./src/config/env');
 const {
   initializeRateLimits,
@@ -25,6 +27,10 @@ async function startServer() {
   try {
     await sequelize.authenticate();
     console.log('Connexion à PostgreSQL établie');
+    const supplementState=await supplementSchema.inspect();
+    const supplementMode=supplementSchema.state(supplementState.columnCount,supplementState.ready);
+    if(supplementMode==='incomplete')throw supplementSchema.unavailable();
+    Payment.configureCommercialSchema(supplementMode==='ready');
     await sequelize.query('SELECT 1 FROM campaign_applications LIMIT 1'); // scripts/migrate-applications.js --apply
     await sequelize.query('SELECT 1 FROM campaign_setups LIMIT 1'); // scripts/migrate-campaign-setup.js --apply
     await sequelize.query('SELECT 1 FROM transaction_admin_actions LIMIT 1'); // Exécuter scripts/migrate-transactions.js --apply avant démarrage.

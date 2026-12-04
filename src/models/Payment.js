@@ -84,4 +84,13 @@ const Payment = sequelize.define('Payment', {
   ]
 });
 
+Payment.configureCommercialSchema = ready => {
+  if (ready) return;
+  for (const attribute of [
+    'commercial_supplement_amount',
+    'commercial_supplement_rate_applied',
+    'commercial_pricing_snapshot'
+  ]) Payment.removeAttribute(attribute);
+};
+
 module.exports = Payment;
