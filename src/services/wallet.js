@@ -106,8 +106,11 @@ async function spend(user,input,ip,authorization=null){
    method:'votenow_card',status:'pending',provider_ref:`wallet-${request_key}`,ip_address:ip},{transaction},event.commercial_supplement_schema_ready);
   if(card)await db.query('INSERT INTO wallet_card_vote_permits(payment_id,card_id,card_version) VALUES ($1,$2,$3)',
    {bind:[payment.id,card.id,card.version],transaction,logging:false});
-  await WalletEntry.create({wallet_id:wallet.id,amount_delta:-debit,balance_after:0,source_kind:'vote',source_id:payment.id},{transaction});
+  // The card guard on wallet_entries requires a matching permit and a
+  // successful payment. Mark it successful first; both writes remain in this
+  // transaction, so a failed debit or ledger write rolls the status back too.
   await payment.update({status:'success'},{transaction});
+  await WalletEntry.create({wallet_id:wallet.id,amount_delta:-debit,balance_after:0,source_kind:'vote',source_id:payment.id},{transaction});
   await Vote.bulkCreate(Array.from({length:count},()=>({payment_id:payment.id,event_id,candidate_id,quantity:1,ip_address:ip})),{transaction});
   await Candidate.increment({vote_count:count},{where:{id:candidate_id},transaction});
   await Event.increment({total_votes:count,total_collected:price.gross},{where:{id:event_id},transaction});
