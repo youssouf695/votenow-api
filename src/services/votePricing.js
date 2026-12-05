@@ -86,7 +86,8 @@ function publicVoteQuote(quote) {
   const common={method:quote.method,currency:quote.currency,unit_price_fcfa:quote.unit_price_fcfa,
     votes_count:quote.votes_count,nominal_fcfa:quote.nominal_fcfa,confirmable:quote.confirmable};
   if(quote.method==='votenow_card')return {...common,fees_fcfa:quote.total_debit_fcfa-quote.nominal_fcfa,total_debit_fcfa:quote.total_debit_fcfa};
-  return {...common,fees_fcfa:quote.requested_amount_fcfa-quote.nominal_fcfa,requested_amount_fcfa:quote.requested_amount_fcfa};
+  return {...common,fees_fcfa:quote.requested_amount_fcfa-quote.nominal_fcfa,
+    requested_amount_fcfa:quote.requested_amount_fcfa,total_debit_fcfa:null};
 }
 
 function unavailableKpayTotal() {
