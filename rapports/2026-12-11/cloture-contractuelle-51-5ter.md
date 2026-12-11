@@ -1,0 +1,6 @@
+# Mission 51.5ter — état de clôture
+
+- Adaptation transitoire ajoutée : le backend détecte les colonnes contractuelles à l’exécution. Avant migration, il démarre et sert les contrats hérités; la nouvelle signature reste explicitement indisponible. Après migration, le parcours consentement, preuve et PDF signé s’active. Les modifications restent limitées au domaine contrats; aucun fichier ou calcul de paiement n’a changé.
+- Vérifications : syntaxe backend, chargement du service, lint ciblé (aucune erreur; avertissement `<img>` préexistant sur la page campagne). L’accès DB local n’a pas répondu; aucun test contre le schéma partagé n’a été exécuté.
+- Migration **non exécutée**, conformément à l’attente du déploiement API compatible. `origin/main` est `cd48778708fcd5b482b6e83de825f507b7ee0e5c`; candidate actuelle avant ce patch `d0bf63c684b7078efea7582b41a04e5d4f274640`. La migration pourra être lancée après confirmation du déploiement de la candidate compatible et de la référence mise à jour ci-dessous.
+- `VoteNow_References_Contrats.zip` n’est pas présent dans les dossiers accessibles. Le PDF modèle et les images de cachet/paraphe n’ont donc pas été intégrés. Le seul PDF produit, [apercu-contrat-test-non-contractuel.pdf](./apercu-contrat-test-non-contractuel.pdf), est un contrôle technique sans clauses ni signature; il ne reproduit pas le modèle juridique.
