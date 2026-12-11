@@ -43,7 +43,8 @@ exports.createEvent = async (req, res) => {
     }
 
     const inheritedCommission = await commissionService.resolve(req.user.id);
-    const event = await Event.create({
+    const event = await sequelize.transaction(async transaction=>{
+      const created=await Event.create({
       organizer_id:    req.user.id,
       title,
       slug,
@@ -61,6 +62,9 @@ exports.createEvent = async (req, res) => {
       starts_at:       starts_at       || null,
       ends_at:         ends_at         || null,
       status:          'draft'
+      },{transaction});
+      await require('../services/organizerContracts').createForCampaign(created.id,transaction);
+      return created;
     });
 
     res.status(201).json({ message: 'Événement créé avec succès', event });

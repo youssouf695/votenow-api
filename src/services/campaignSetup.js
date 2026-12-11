@@ -86,6 +86,7 @@ async function create(user,input){
  const b=data.basics,slug=b.title.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,120)||'campagne';
  const inherited=await commission.resolve(user.id,null,transaction);
  const event=await Event.create({...b,title:b.title.trim(),description:b.description||null,cover_image_url:b.cover_image_url||null,avatar_url:b.avatar_url||null,starts_at:b.starts_at||null,ends_at:b.ends_at||null,organizer_id:user.id,slug:`${slug}-${crypto.randomUUID().slice(0,8)}`,status:'draft',commission_rate:inherited.commission_rate,commission_rate_override:null,votes_per_payment:1,site_config:validate.settings({template_id:'editorial',show_categories:true})},{transaction});id=event.id;
+ await require('./organizerContracts').createForCampaign(event.id,transaction);
  const s=await source(id,user,transaction);await query('INSERT INTO campaign_setups(event_id,request_key,step,completed,data,source_hash) VALUES(:id,:key,:step,:completed,CAST(:data AS jsonb),:hash)',{id,key:input.request_key,step:target,completed:target===2?1:0,data:JSON.stringify(data),hash:s.hash},transaction);
  })}catch(error){if(error.name!=='SequelizeUniqueConstraintError')throw error;const rows=await query('SELECT event_id FROM campaign_setups WHERE request_key=:key',{key:input.request_key});if(!rows[0])throw error;id=rows[0].event_id}
  return get(user,id);
