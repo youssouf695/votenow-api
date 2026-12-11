@@ -15,12 +15,12 @@ function generate(contract,signature=null){
   const left=doc.page.margins.left,width=doc.page.width-left-doc.page.margins.right;
   if(fs.existsSync(logo))doc.image(logo,left,34,{fit:[54,54]});
   doc.fillColor('#173a30').font('Helvetica-Bold').fontSize(21).text('VoteNow',left+(fs.existsSync(logo)?64:0),44,{continued:false});
-  doc.fillColor('#66756f').font('Helvetica').fontSize(8).text('CONTRAT ORGANISATEUR',left+(fs.existsSync(logo)?64:0),72);
+  doc.fillColor('#66756f').font('Helvetica').fontSize(8).text(contract.document_label||'CONTRAT ORGANISATEUR',left+(fs.existsSync(logo)?64:0),72);
   doc.moveTo(left,101).lineTo(left+width,101).lineWidth(0.8).strokeColor('#c8d1cc').stroke();
   doc.moveDown(2.6).fillColor('#173a30').font('Helvetica-Bold').fontSize(18).text(contract.title,{width});
   doc.moveDown(0.4).fillColor('#50615a').font('Helvetica').fontSize(9)
    .text(`Référence ${contract.id}   ·   Version ${contract.version}`,{width});
-  doc.moveDown(0.3).text(`Campagne : ${contract.campaign_title||'—'}`,{width});
+  if(contract.campaign_title)doc.moveDown(0.3).text(`${contract.document_label==='CONVENTION PARTENAIRE'?'Programme':'Campagne'} : ${contract.campaign_title}`,{width});
   doc.text(`Organisateur : ${contract.organizer_name||'—'}`,{width});
   if(contract.commission_rate!=null)doc.text(`Commission applicable : ${Number(contract.commission_rate).toLocaleString('fr-FR')} %`,{width});
   if(contract.sent_at)doc.text(`Émis le : ${new Date(contract.sent_at).toLocaleString('fr-FR',{timeZone:'UTC'})} UTC`,{width});

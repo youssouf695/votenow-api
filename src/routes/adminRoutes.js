@@ -13,6 +13,7 @@ router.use(auth);
 router.use(authorize('admin'));
 router.use('/claims', require('./financialClaimRoutes').admin);
 router.use('/contracts',require('./organizerContractRoutes').admin);
+router.use('/configurations/partners',require('./partnerAdminRoutes'));
 router.post('/users/:userId/wallet-card',require('./walletCardRoutes').admin);
 router.use('/cards', require('./cardAdminRoutes'));
 router.use('/finance/book', require('./financialBookRoutes'));

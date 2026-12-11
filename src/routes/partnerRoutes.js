@@ -1,0 +1,14 @@
+const express=require('express');
+const {body,param}=require('express-validator');
+const {validationResult}=require('express-validator');
+const {auth}=require('../middleware/auth');
+const {rateLimit}=require('../middleware/rateLimit');
+const service=require('../services/partnerProgram');
+const router=express.Router();
+const run=action=>async(req,res)=>{res.set('Cache-Control','no-store, private');try{const invalid=validationResult(req);if(!invalid.isEmpty())return res.status(400).json({error:'Vérifiez les informations saisies.'});res.json(await action(req));}catch(error){res.status(error.status||503).json({error:error.status?error.message:'Espace Partenaires temporairement indisponible.'});}};
+router.use(auth);
+router.get('/me',run(req=>service.dashboard(req.user)));
+router.post('/join',rateLimit({scope:'partner-join',limit:3,seconds:3600,identify:req=>req.user.id}),run(req=>service.join(req.user)));
+router.post('/agreement/:id/sign',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),body('digest').isHexadecimal().isLength({min:64,max:64}),body('consents').isObject()],rateLimit({scope:'partner-sign',limit:5,seconds:3600,identify:req=>req.user.id}),run(req=>service.sign(req.user,req.params.id,req.body||{})));
+router.get('/agreement/:id/pdf',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],async(req,res)=>{res.set('Cache-Control','no-store, private');try{const file=await service.agreementPdf(req.user,req.params.id);res.type('application/pdf').attachment(file.filename).send(file.buffer);}catch(error){res.status(error.status||503).json({error:error.status?error.message:'PDF temporairement indisponible.'});}});
+module.exports=router;

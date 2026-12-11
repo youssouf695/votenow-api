@@ -24,6 +24,8 @@ const string = (value,max) => {
 const platformFields = ['votenow_name','votenow_address','votenow_registration','votenow_email'];
 const customFields = ['financial_terms','party_obligations','withdrawal_terms','contract_start','contract_end','contract_duration'];
 const contextFields = ['organizer_name','organizer_email','organizer_phone','campaign_title','campaign_start','campaign_end','commission_rate','contract_reference','contract_version'];
+const partnerFields=['partner_name','partner_email','referral_code','agreement_reference','agreement_version','effective_date','eligible_share_percent','eligibility_scope'];
+const signatureConsents=['read_full_contract','authority','financial_terms','electronic_signature'];
 function variables(value={},keys) {
   if(!value||typeof value!=='object'||Array.isArray(value)) throw fail('Variables de contrat invalides.');
   return Object.fromEntries(keys.map(key=>{
@@ -33,11 +35,11 @@ function variables(value={},keys) {
   }));
 }
 const fields = [...platformFields,...customFields,...contextFields];
-function render(body,values) {
+function render(body,values,allowedFields=fields) {
   let expanded=body.length;
   return body.replace(/\{\{([^{}]+)\}\}/g,(_,name)=>{
     const key=name.trim();
-    if(!fields.includes(key)||values[key]==null||values[key]==='') throw fail('Renseignez la variable {{'+key+'}}.');
+    if(!allowedFields.includes(key)||values[key]==null||values[key]==='') throw fail('Renseignez la variable {{'+key+'}}.');
     const value=String(values[key]);
     expanded+=value.length;
     if(expanded>250000) throw fail('Le document est trop long.');
@@ -214,7 +216,7 @@ async function transition(user,key,action,input,admin) {
     }
     if(!admin&&action==='accepted'){
       if(!has(schema,'organizer_contracts','signed_at'))throw fail('La signature électronique est temporairement indisponible pendant la mise à niveau des contrats.',503);
-      const consentKeys=['read_full_contract','authority','financial_terms','electronic_signature'];
+      const consentKeys=signatureConsents;
       const consents=Object.fromEntries(consentKeys.map(name=>[name,input.consents?.[name]===true]));
       if(Object.values(consents).some(value=>!value))throw fail('Confirmez chaque déclaration avant de signer le contrat.',422);
       if(row.status==='accepted'&&row.signed_at&&input.digest===row.digest)return detail(user,key,false,transaction);
@@ -286,4 +288,4 @@ function pdfFilename(contract,signed) {
   return `VoteNow_Contrat_${slug(contract.organizer_name)}_${slug(contract.campaign_title)}${signed?'_signe':''}.pdf`;
 }
 module.exports={settings,settingsUpdate,templates,templateSave,templateArchive,list,campaigns,detail,draft,transition,standard,download,createForCampaign,
-  fields,platformFields,customFields,publicationFailure,publicationMessage};
+  fields,platformFields,customFields,partnerFields,signatureConsents,renderTemplate:render,publicationFailure,publicationMessage};
