@@ -12,6 +12,7 @@ const {rateLimit}=require('../middleware/rateLimit');
 router.use(auth);
 router.use(authorize('admin'));
 router.use('/claims', require('./financialClaimRoutes').admin);
+router.use('/conversations',require('./conversationRoutes').admin);
 router.use('/contracts',require('./organizerContractRoutes').admin);
 router.use('/configurations/partners',require('./partnerAdminRoutes'));
 const securityMonitoring=require('../services/securityMonitoring');

@@ -51,6 +51,7 @@ app.use('/api/withdrawals', withdrawalRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/partners',require('./routes/partnerRoutes'));
 app.use('/api/claims', require('./routes/financialClaimRoutes').organizer);
+app.use('/api/conversations',require('./routes/conversationRoutes').organizer);
 app.use('/api/contracts', require('./routes/organizerContractRoutes').organizer);
 app.use('/api/stats', statsRoutes);
 app.use('/api/subscription-plans', subscriptionRoutes);
