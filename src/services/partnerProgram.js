@@ -21,6 +21,10 @@ async function financeTermsReady(transaction){
   AND table_name='partner_agreements' AND column_name IN ('policy_version','reward_share_bps','scope_type','campaign_limit','duration_days','duration_unlimited')`,[],transaction);
  return Number(row?.n)===6&&Boolean(await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AS ready",[],transaction)?.ready);
 }
+async function emailPreferenceReady(transaction){
+ return Boolean(await one(`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+  AND table_name='partners' AND column_name='email_notifications_enabled') AS ready`,[],transaction)?.ready);
+}
 function publicLink(slug){const base=require('../config/env').clientUrl;return new URL(`/events/${encodeURIComponent(slug)}`,base).toString();}
 async function programSettings(transaction){return one('SELECT * FROM partner_program_settings WHERE singleton'+(transaction?' FOR SHARE':''),[],transaction);}
 async function validateReferral(value,transaction){
@@ -146,13 +150,13 @@ async function agreementPdf(user,agreementId){
 }
 async function dashboard(user){
  const policy=await programSettings();
- const signatureReady=await schemaReady(),financeReady=await financeTermsReady();
- const partner=await one(`SELECT p.id,p.status,p.referral_code,p.joined_at,p.agreement_id,a.status AS agreement_status,a.title AS agreement_title,a.rendered AS agreement_body,a.digest AS agreement_digest,a.signed_at
+ const signatureReady=await schemaReady(),financeReady=await financeTermsReady(),emailReady=await emailPreferenceReady();
+ const partner=await one(`SELECT p.id,p.status,p.referral_code,p.joined_at,p.agreement_id,${emailReady?'p.email_notifications_enabled':'NULL::boolean AS email_notifications_enabled'},a.status AS agreement_status,a.title AS agreement_title,a.rendered AS agreement_body,a.digest AS agreement_digest,a.signed_at
   FROM partners p LEFT JOIN partner_agreements a ON a.id=p.agreement_id WHERE p.user_id=$1`,[user.id]);
  if(!partner)return {program:programView(policy,signatureReady,financeReady),partner:null,organizers:[],campaigns:[],notifications:[]};
  const agreements=await read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
   FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partner.id]);
- if(partner.status!=='active')return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,joined_at:partner.joined_at},agreements,organizers:[],campaigns:[],notifications:[]};
+ if(partner.status!=='active')return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,joined_at:partner.joined_at,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady},agreements,organizers:[],campaigns:[],notifications:[]};
  await read(`INSERT INTO partner_notifications(partner_id,kind,event_id,organizer_id)
   SELECT $1,'campaign_ending_soon',e.id,e.organizer_id FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id
   WHERE r.partner_id=$1 AND e.status='active' AND e.archived_at IS NULL AND e.ends_at>now() AND e.ends_at<=now()+interval '7 days'
@@ -169,7 +173,13 @@ async function dashboard(user){
   CASE WHEN e.slug IS NOT NULL THEN $2||'/events/'||e.slug END AS campaign_url
   FROM partner_notifications n LEFT JOIN users u ON u.id=n.organizer_id LEFT JOIN events e ON e.id=n.event_id
   WHERE n.partner_id=$1 ORDER BY n.created_at DESC LIMIT 50`,[partner.id,require('../config/env').clientUrl.replace(/\/$/,'')]);
- return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),joined_at:partner.joined_at,agreement_status:partner.agreement_status},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
+ return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),joined_at:partner.joined_at,agreement_status:partner.agreement_status,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
+}
+async function notificationPreference(user,enabled){
+ if(typeof enabled!=='boolean')throw fail('Préférence de notification invalide.');
+ if(!await emailPreferenceReady())throw fail('Les préférences email partenaires seront disponibles après la mise à niveau compatible.',503);
+ const row=await one('UPDATE partners SET email_notifications_enabled=$1,updated_at=clock_timestamp() WHERE user_id=$2 RETURNING email_notifications_enabled',[enabled,user.id]);
+ if(!row)throw fail('Compte partenaire introuvable.',404);return row;
 }
 async function markNotificationRead(user,notificationId){
  if(!/^\d+$/.test(String(notificationId)))throw fail('Notification invalide.');
@@ -245,5 +255,5 @@ async function adminSetStatus(partnerId,input,actor){
  });
 }
 async function adminHistory(partnerId){return read(`SELECT e.action,e.reason,e.created_at,u.full_name AS actor_name FROM partner_admin_events e JOIN users u ON u.id=e.actor_id WHERE e.partner_id=$1 ORDER BY e.created_at DESC`,[partnerId]);}
-module.exports={cleanCode,validateRegistrationCode,attachReferral,join,sign,agreementDetail,agreementPdf,dashboard,markNotificationRead,
+module.exports={cleanCode,validateRegistrationCode,attachReferral,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationRead,
  settingsAdmin,updateSettings,saveTemplate,archiveTemplate,adminPartners,adminSetStatus,adminHistory,schemaReady};
