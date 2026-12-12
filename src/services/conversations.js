@@ -31,22 +31,25 @@ async function operationFor(user,reference,tx){
   LEFT JOIN withdrawals w ON o.kind='PAYOUT' AND w.id=o.domain_id
   LEFT JOIN wallet_topups t ON o.kind='WALLET_TOPUP' AND t.id=o.domain_id LEFT JOIN wallet_accounts a ON a.id=t.wallet_id
   WHERE $1 IN (e.organizer_id,w.organizer_id,a.user_id,p.wallet_user_id)
-   AND ($2 IN (o.external_id,o.provider_id,o.provider_reference,p.provider_ref,w.transaction_ref)) LIMIT 2`,[user.id,reference],tx);
+   AND ($2 IN (o.external_id,o.provider_id,o.provider_reference,p.provider_ref,w.transaction_ref) OR o.domain_id::text=$2) LIMIT 2`,[user.id,reference],tx);
 }
 async function cardPaymentFor(user,reference,tx){return one(`SELECT p.provider_ref AS reference,p.status,p.amount_fcfa,p.method,e.id AS event_id
  FROM payments p JOIN candidates c ON c.id=p.candidate_id JOIN events e ON e.id=c.event_id
- WHERE p.provider_ref=$2 AND p.method='votenow_card' AND (p.wallet_user_id=$1 OR e.organizer_id=$1)`,[user.id,reference],tx);}
-async function options(user){await requireReady();const [campaigns,operations]=await Promise.all([
+ WHERE (p.provider_ref=$2 OR p.id::text=$2) AND p.method='votenow_card' AND (p.wallet_user_id=$1 OR e.organizer_id=$1)`,[user.id,reference],tx);}
+async function options(user,input={}){await requireReady();const [campaigns,operations]=await Promise.all([
  q(`SELECT DISTINCT e.slug AS reference,e.title FROM events e LEFT JOIN candidates c ON c.event_id=e.id LEFT JOIN payments p ON p.candidate_id=c.id
   WHERE e.organizer_id=$1 OR p.wallet_user_id=$1 ORDER BY e.title LIMIT 100`,[user.id]),
  q(`SELECT coalesce(nullif(o.provider_reference,''),nullif(o.provider_id,''),o.external_id) AS reference,o.kind,o.status,o.expected_amount AS amount,
   e.slug AS campaign_reference,e.title AS campaign,o.updated_at FROM kpay_operations o
   LEFT JOIN payments p ON o.kind='DEPOSIT' AND p.id=o.domain_id LEFT JOIN events e ON e.id=p.event_id
   LEFT JOIN withdrawals w ON o.kind='PAYOUT' AND w.id=o.domain_id LEFT JOIN wallet_topups t ON o.kind='WALLET_TOPUP' AND t.id=o.domain_id LEFT JOIN wallet_accounts a ON a.id=t.wallet_id
-  WHERE $1 IN (e.organizer_id,w.organizer_id,a.user_id,p.wallet_user_id) ORDER BY o.updated_at DESC LIMIT 100`,[user.id])
+  WHERE $1 IN (e.organizer_id,w.organizer_id,a.user_id,p.wallet_user_id)
+   AND ($2::text IS NULL OR $2 IN (o.external_id,o.provider_id,o.provider_reference,p.provider_ref,w.transaction_ref) OR o.domain_id::text=$2)
+  ORDER BY o.updated_at DESC LIMIT 100`,[user.id,typeof input.operation_reference==='string'?input.operation_reference:null])
  ]);const cardOperations=await q(`SELECT p.provider_ref AS reference,'CARD_VOTE' AS kind,p.status,p.amount_fcfa AS amount,e.slug AS campaign_reference,e.title AS campaign,p.updated_at
   FROM payments p JOIN candidates c ON c.id=p.candidate_id JOIN events e ON e.id=c.event_id
-  WHERE p.method='votenow_card' AND (p.wallet_user_id=$1 OR e.organizer_id=$1) ORDER BY p.updated_at DESC LIMIT 100`,[user.id]);
+  WHERE p.method='votenow_card' AND (p.wallet_user_id=$1 OR e.organizer_id=$1)
+   AND ($2::text IS NULL OR p.provider_ref=$2 OR p.id::text=$2) ORDER BY p.updated_at DESC LIMIT 100`,[user.id,typeof input.operation_reference==='string'?input.operation_reference:null]);
  return {campaigns,operations:[...operations,...cardOperations].sort((a,b)=>new Date(b.updated_at)-new Date(a.updated_at)).slice(0,100)};}
 async function create(user,input){
  await requireReady();
@@ -116,8 +119,9 @@ async function messages(user,key,input,admin){
  else if(input.before){if(!claims.ulid(input.before))throw fail('Curseur invalide.');condition=' AND m.id<$3';params.push(input.before);}
  params.push(limit+1);
  let rows=await q(`SELECT m.id,m.author_role,m.body,m.system_event,m.created_at,
+  CASE WHEN m.author_role='system' THEN 'VoteNow' WHEN m.author_role='admin' THEN 'Équipe VoteNow' WHEN $2 THEN u.full_name ELSE 'Vous' END AS author,
   (SELECT coalesce(json_agg(json_build_object('reference',f.id,'name',f.name,'mime',f.mime) ORDER BY f.id),'[]'::json) FROM financial_claim_message_files x JOIN financial_claim_files f ON f.id=x.file_id WHERE x.message_id=m.id AND ($2::boolean OR NOT f.internal)) AS attachments
-  FROM financial_claim_messages m WHERE m.claim_id=$1${condition} ORDER BY m.id ${input.after?'ASC':'DESC'} LIMIT $${params.length}`,params);
+  FROM financial_claim_messages m LEFT JOIN users u ON u.id=m.actor_id WHERE m.claim_id=$1${condition} ORDER BY m.id ${input.after?'ASC':'DESC'} LIMIT $${params.length}`,params);
  const has_more=rows.length>limit;rows=rows.slice(0,limit);if(!input.after)rows.reverse();
  return {items:rows,has_more,next_before:has_more?rows[0]?.id:null,next_after:rows.at(-1)?.id||null};
 }
@@ -129,7 +133,7 @@ async function reply(user,key,input,admin){
  return db.transaction(async tx=>{const claim=await scoped(user,key,admin,tx,true);const duplicate=await one('SELECT id FROM financial_claim_messages WHERE claim_id=$1 AND actor_id=$2 AND idempotency_key=$3',[key,user.id,input.request_id],tx);if(duplicate)return {id:duplicate.id,duplicate:true};
   if(claim.status==='closed')throw fail('Cette conversation est clôturée.',409);
   if(files.length){const owned=await one('SELECT count(*)::int AS n FROM financial_claim_files WHERE claim_id=$1 AND actor_id=$2 AND id=ANY($3::varchar[]) AND NOT internal',[key,user.id,files]);if(owned.n!==files.length)throw fail('Une pièce jointe est inaccessible.',404);}
-  const status=!admin&&claim.status==='documents'?'working':null;
+  const status=!admin&&['documents','resolved'].includes(claim.status)?'working':null;
   const row=await append(claim,user,admin?'admin':'user',body,input.request_id,tx,{status,files});return {id:row.id};
  });
 }
@@ -169,6 +173,6 @@ async function adminUpdate(user,key,input){
 async function detail(user,key,admin){await requireReady();const c=await scoped(user,key,admin);const [campaign,operation,assignment]=await Promise.all([
  q('SELECT slug,title FROM events WHERE id=$1',[c.event_id]),c.operation_id?one('SELECT kind,status,expected_amount,coalesce(pricing_snapshot#>>\'{provider_selection,provider_code}\',\'\') AS provider FROM kpay_operations WHERE id=$1',[c.operation_id]):c.reference?one(`SELECT 'CARD_VOTE' AS kind,p.status,p.amount_fcfa AS expected_amount,NULL::text AS provider FROM payments p JOIN candidates ca ON ca.id=p.candidate_id JOIN events e ON e.id=ca.event_id WHERE p.provider_ref=$1 AND p.method='votenow_card' AND (p.wallet_user_id=$2 OR e.organizer_id=$2) AND ($3::uuid IS NULL OR e.id=$3)`,[c.reference,c.organizer_id,c.event_id]):null,
  c.assigned_admin?one('SELECT full_name FROM users WHERE id=$1',[c.assigned_admin]):null]);
- const [reads,audit]=admin?await Promise.all([q(`SELECT u.full_name AS administrator,last_message_id,read_at FROM financial_claim_reads r JOIN users u ON u.id=r.reader_id WHERE claim_id=$1`,[key]),q(`SELECT a.action,a.reason,a.previous,a.next,a.created_at,u.full_name AS administrator FROM conversation_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.conversation_id=$1 ORDER BY a.id DESC LIMIT 50`,[key])]):[[],[]];
- return {reference:key,subject:c.subject,category:c.category,status:c.status,priority:admin?c.priority:null,assigned_admin:admin?assignment?.full_name||null:null,campaign:campaign[0]?{reference:campaign[0].slug,title:campaign[0].title}:null,operation:operation?{kind:operation.kind,status:operation.status,amount_fcfa:operation.expected_amount,provider:admin?operation.provider:undefined}:null,reads,audit};}
+ const [reads,audit,participant]=admin?await Promise.all([q(`SELECT u.full_name AS administrator,last_message_id,read_at FROM financial_claim_reads r JOIN users u ON u.id=r.reader_id WHERE claim_id=$1`,[key]),q(`SELECT a.action,a.reason,a.previous,a.next,a.created_at,u.full_name AS administrator FROM conversation_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.conversation_id=$1 ORDER BY a.id DESC LIMIT 50`,[key]),one('SELECT full_name,email FROM users WHERE id=$1',[c.organizer_id])]):[[],[],null];
+ return {reference:key,subject:c.subject,category:c.category,status:c.status,priority:admin?c.priority:null,assigned_admin:admin?assignment?.full_name||null:null,participant,campaign:campaign[0]?{reference:campaign[0].slug,title:campaign[0].title}:null,operation:operation?{kind:operation.kind,status:operation.status,amount_fcfa:operation.expected_amount,provider:admin?operation.provider:undefined}:null,reads,audit};}
 module.exports={create,list,counters,messages,markRead,reply,adminUpdate,detail,ready};

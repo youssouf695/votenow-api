@@ -8,7 +8,7 @@ const run=handler=>async(req,res)=>{res.set('Cache-Control','no-store, private')
 function build(admin){
  const router=express.Router();
  router.get('/counters',run(req=>conversations.counters(req.user,admin)));
- if(!admin)router.get('/options',run(req=>conversations.options(req.user)));
+ if(!admin)router.get('/options',run(req=>conversations.options(req.user,req.query)));
  router.get('/',run(req=>conversations.list(req.user,req.query,admin)));
  if(!admin)router.post('/',limited('create',5),run(req=>conversations.create(req.user,req.body||{})));
  router.get('/:id/messages',run(req=>conversations.messages(req.user,req.params.id,req.query,admin)));
