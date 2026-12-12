@@ -21,6 +21,23 @@ async function accountId(organizerId, kind, transaction) {
 async function postWithdrawal(withdrawal, kind, source, transaction, operationId = null, feeKindOverride = null) {
   if (!transaction) throw new Error('Transaction financière requise');
   const {id, organizer_id: organizerId, amount_fcfa: amount} = withdrawal;
+  const meta=await db.query(`SELECT to_jsonb(w)->>'partner_id' AS partner_id FROM withdrawals w WHERE w.id=:id`,{replacements:{id},transaction,type:db.QueryTypes.SELECT,logging:false});
+  const partnerId=withdrawal.partner_id||meta[0]?.partner_id;
+  if (partnerId) {
+    const db=require('../config/database');
+    const {PartnerCommissionEntry}=require('../models');
+    if(kind==='reserve'){
+      await db.query('SELECT id FROM partners WHERE id=:id FOR UPDATE',{replacements:{id:partnerId},transaction});
+      const [[balance]]=await db.query(`SELECT coalesce(sum(CASE kind WHEN 'accrual' THEN amount_fcfa WHEN 'release' THEN amount_fcfa ELSE -amount_fcfa END),0) AS available
+       FROM partner_commission_entries WHERE partner_id=:id`,{replacements:{id:partnerId},transaction});
+      if(BigInt(balance.available)<BigInt(amount))throw Object.assign(new Error('Solde partenaire disponible insuffisant.'),{status:409,code:'PARTNER_BALANCE_INSUFFICIENT'});
+    }
+    await PartnerCommissionEntry.create({partner_id:partnerId,kind,payment_id:null,withdrawal_id:id,
+      amount_fcfa:amount,operation_id:operationId,provider_code:kind==='settle'&&source!=='admin_manual_settlement'?withdrawal.pricing_snapshot?.provider_selection?.provider_code:null,
+      provider_account_id:kind==='settle'&&source!=='admin_manual_settlement'?withdrawal.pricing_snapshot?.provider_selection?.account_id:null},{transaction});
+    if(withdrawal.fee_policy===sponsored.POLICY)await sponsored.postFee(withdrawal,feeKindOverride||kind,transaction,operationId);
+    return null;
+  }
   const isReservation = kind === 'reserve';
   let debit = 'available';
   let credit = 'reserved';

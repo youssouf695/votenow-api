@@ -16,6 +16,11 @@ async function schemaReady(transaction){
   AND table_name='organizer_contracts' AND column_name IN ('signed_at','signature_evidence','signed_pdf')`,[],transaction);
  return Number(row?.n)===3;
 }
+async function financeTermsReady(transaction){
+ const row=await one(`SELECT count(*)::integer AS n FROM information_schema.columns WHERE table_schema=current_schema()
+  AND table_name='partner_agreements' AND column_name IN ('policy_version','reward_share_bps','scope_type','campaign_limit','duration_days','duration_unlimited')`,[],transaction);
+ return Number(row?.n)===6&&Boolean(await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AS ready",[],transaction)?.ready);
+}
 function publicLink(slug){const base=require('../config/env').clientUrl;return new URL(`/events/${encodeURIComponent(slug)}`,base).toString();}
 async function programSettings(transaction){return one('SELECT * FROM partner_program_settings WHERE singleton'+(transaction?' FOR SHARE':''),[],transaction);}
 async function validateReferral(value,transaction){
@@ -24,7 +29,7 @@ async function validateReferral(value,transaction){
  const partner=await one(`SELECT p.id,p.user_id,p.status,u.email,u.phone FROM partners p JOIN users u ON u.id=p.user_id
    WHERE p.referral_code=$1`,[referral],transaction);
  const policy=await programSettings(transaction);
- if(!policy?.enabled||!partner||partner.status!=='active')throw fail('Ce code de parrainage est indisponible.',422);
+ if(!policy?.enabled||!partner||partner.status!=='active'||!await financeTermsReady(transaction))throw fail('Ce code de parrainage est indisponible.',422);
  return partner;
 }
 async function validateRegistrationCode(value,registering){
@@ -38,7 +43,7 @@ async function attachReferral(userId,value,source,transaction){
  const referral=cleanCode(value);if(!referral)return null;
  const partner=await one(`SELECT p.id,p.user_id,p.status,u.email,u.phone FROM partners p JOIN users u ON u.id=p.user_id WHERE p.referral_code=$1 FOR UPDATE OF p`,[referral],transaction);
  const policy=await programSettings(transaction);
- if(!policy?.enabled||partner?.status!=='active')return null;
+ if(!policy?.enabled||partner?.status!=='active'||!await financeTermsReady(transaction))return null;
  const user=await one('SELECT email,phone,role FROM users WHERE id=$1',[userId],transaction);
  if(user?.role!=='organizer')throw fail('Le parrainage concerne uniquement les comptes organisateur.',422);
  if(partner.user_id===userId||partner.email.toLowerCase()===String(user?.email||'').toLowerCase()||
@@ -51,11 +56,11 @@ async function attachReferral(userId,value,source,transaction){
  await read(`INSERT INTO partner_notifications(partner_id,kind,organizer_id) VALUES($1,'new_referral',$2) ON CONFLICT DO NOTHING`,[partner.id,userId],transaction);
  return row;
 }
-function canJoin(settings,signatureReady){return Boolean(settings?.enabled&&settings?.agreement_template_id&&signatureReady);}
-function programView(settings,signatureReady){
+function canJoin(settings,signatureReady,financeReady){return Boolean(settings?.enabled&&settings?.agreement_template_id&&signatureReady&&financeReady);}
+function programView(settings,signatureReady,financeReady){
  const agreementReady=Boolean(settings?.agreement_template_id);
- return {enabled:Boolean(settings?.enabled),can_join:canJoin(settings,signatureReady),agreement_ready:agreementReady,signature_ready:signatureReady,
-  blocker:!settings?.enabled?'disabled':!agreementReady?'agreement_unconfigured':!signatureReady?'contract_migration_required':null};
+ return {enabled:Boolean(settings?.enabled),can_join:canJoin(settings,signatureReady,financeReady),agreement_ready:agreementReady,signature_ready:signatureReady,finance_ready:financeReady,
+  blocker:!settings?.enabled?'disabled':!agreementReady?'agreement_unconfigured':!signatureReady?'contract_migration_required':!financeReady?'partner_finance_migration_required':null};
 }
 async function agreementTemplate(key,transaction){
  return one('SELECT id,title,body FROM partner_agreement_templates WHERE id=$1 AND archived_at IS NULL',[key],transaction);
@@ -63,9 +68,10 @@ async function agreementTemplate(key,transaction){
 function dashboardUrl(code){const url=new URL('/register',require('../config/env').clientUrl);url.searchParams.set('ref',code);return url.toString();}
 async function join(user){
  return db.transaction(async transaction=>{
-  const policy=await programSettings(transaction),ready=await schemaReady(transaction);
+  const policy=await programSettings(transaction),ready=await schemaReady(transaction),financeReady=await financeTermsReady(transaction);
   if(!policy?.enabled)throw fail('Le programme Partenaires est actuellement fermé.',409);
   if(!ready)throw fail('L’activation des conventions partenaires attend la migration du système contractuel.',503);
+  if(!financeReady)throw fail('L’adhésion financière partenaire attend la migration compatible des commissions.',503,'PARTNER_FINANCE_MIGRATION_REQUIRED');
   const template=await agreementTemplate(policy.agreement_template_id,transaction);
   if(!template)throw fail('La convention partenaire doit être configurée par l’administration.',409);
   const existing=await one('SELECT id,status,agreement_id,referral_code FROM partners WHERE user_id=$1 FOR UPDATE',[user.id],transaction);
@@ -81,14 +87,19 @@ async function join(user){
    catch(error){if(i===3||error.original?.constraint!=='partners_referral_code_key')throw error;}
   }
   const version=await one('SELECT coalesce(max(version),0)+1 AS version FROM partner_agreements WHERE partner_id=$1',[partnerId],transaction);
+  const policyVersion=await one('SELECT version FROM partner_program_policy_versions WHERE effective_at<=clock_timestamp() ORDER BY effective_at DESC,version DESC LIMIT 1',[],transaction);
   const rate=(Number(policy.reward_share_bps)/100).toFixed(2).replace(/\.00$/,'');
   const scope=policy.scope_type==='first_campaign'?'Première campagne uniquement':policy.scope_type==='first_n_campaigns'?`Les ${policy.campaign_limit} premières campagnes`:policy.duration_unlimited?'Durée indéterminée':`Durée de ${policy.duration_days} jours`;
   const values={partner_name:owner.full_name,partner_email:owner.email,referral_code:referralCode,agreement_reference:'',agreement_version:String(version.version),effective_date:new Date().toISOString().slice(0,10),eligible_share_percent:rate,eligibility_scope:scope};
   const agreementId=id();values.agreement_reference=agreementId;
   const rendered=contractService.renderTemplate(template.body,values,contractService.partnerFields),digest=createHash('sha256').update(JSON.stringify([template.title,rendered])).digest('hex');
-  const agreement=await one(`INSERT INTO partner_agreements(id,partner_id,version,template_id,title,rendered,digest,status)
-   VALUES($1,$2,$3,$4,$5,$6,$7,'pending') RETURNING id,partner_id,version,title,rendered,digest,status,sent_at`,
-   [agreementId,partnerId,version.version,template.id,template.title,rendered,digest],transaction);
+  const agreement=await one(`INSERT INTO partner_agreements(id,partner_id,version,template_id,title,rendered,digest,status,
+   policy_version,reward_share_bps,scope_type,campaign_limit,duration_days,duration_unlimited)
+   VALUES($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13)
+   RETURNING id,partner_id,version,title,rendered,digest,status,sent_at`,
+   [agreementId,partnerId,version.version,template.id,template.title,rendered,digest,policyVersion?.version??null,
+    Number(policy.reward_share_bps),policy.scope_type,policy.scope_type==='first_campaign'?1:Number(policy.campaign_limit),
+    policy.scope_type==='duration'?policy.duration_days:null,policy.scope_type==='duration'?Boolean(policy.duration_unlimited):false],transaction);
   await read('UPDATE partners SET agreement_id=$2 WHERE id=$1',[partnerId,agreementId],transaction);
   return {partner:{id:partnerId,status:'pending_agreement',agreement_id:agreementId},agreement};
  });
@@ -135,13 +146,13 @@ async function agreementPdf(user,agreementId){
 }
 async function dashboard(user){
  const policy=await programSettings();
- const signatureReady=await schemaReady();
+ const signatureReady=await schemaReady(),financeReady=await financeTermsReady();
  const partner=await one(`SELECT p.id,p.status,p.referral_code,p.joined_at,p.agreement_id,a.status AS agreement_status,a.title AS agreement_title,a.rendered AS agreement_body,a.digest AS agreement_digest,a.signed_at
   FROM partners p LEFT JOIN partner_agreements a ON a.id=p.agreement_id WHERE p.user_id=$1`,[user.id]);
- if(!partner)return {program:programView(policy,signatureReady),partner:null,organizers:[],campaigns:[],notifications:[]};
+ if(!partner)return {program:programView(policy,signatureReady,financeReady),partner:null,organizers:[],campaigns:[],notifications:[]};
  const agreements=await read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
   FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partner.id]);
- if(partner.status!=='active')return {program:programView(policy,signatureReady),partner:{id:partner.id,status:partner.status,joined_at:partner.joined_at},agreements,organizers:[],campaigns:[],notifications:[]};
+ if(partner.status!=='active')return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,joined_at:partner.joined_at},agreements,organizers:[],campaigns:[],notifications:[]};
  await read(`INSERT INTO partner_notifications(partner_id,kind,event_id,organizer_id)
   SELECT $1,'campaign_ending_soon',e.id,e.organizer_id FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id
   WHERE r.partner_id=$1 AND e.status='active' AND e.archived_at IS NULL AND e.ends_at>now() AND e.ends_at<=now()+interval '7 days'
@@ -158,7 +169,7 @@ async function dashboard(user){
   CASE WHEN e.slug IS NOT NULL THEN $2||'/events/'||e.slug END AS campaign_url
   FROM partner_notifications n LEFT JOIN users u ON u.id=n.organizer_id LEFT JOIN events e ON e.id=n.event_id
   WHERE n.partner_id=$1 ORDER BY n.created_at DESC LIMIT 50`,[partner.id,require('../config/env').clientUrl.replace(/\/$/,'')]);
- return {program:programView(policy,signatureReady),partner:{id:partner.id,status:partner.status,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),joined_at:partner.joined_at,agreement_status:partner.agreement_status},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
+ return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),joined_at:partner.joined_at,agreement_status:partner.agreement_status},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
 }
 async function markNotificationRead(user,notificationId){
  if(!/^\d+$/.test(String(notificationId)))throw fail('Notification invalide.');
@@ -171,7 +182,7 @@ async function settingsAdmin(){
   programSettings(),read('SELECT id,title,archived_at FROM partner_agreement_templates ORDER BY archived_at NULLS FIRST,id DESC'),
   read('SELECT version,enabled,reward_share_bps,scope_type,campaign_limit,duration_days,duration_unlimited,effective_at,reason,created_at FROM partner_program_policy_versions ORDER BY version DESC LIMIT 50')
  ]);
- return {settings:{...settings,signature_schema_ready:await schemaReady()},templates,history};
+ return {settings:{...settings,signature_schema_ready:await schemaReady(),finance_schema_ready:await financeTermsReady()},templates,history};
 }
 async function updateSettings(input,actor){
  const enabled=input.enabled,rate=Number(input.reward_share_bps),scope=input.scope_type,campaignLimit=Number(input.campaign_limit||1),durationDays=input.duration_days==null||input.duration_days===''?null:Number(input.duration_days),durationUnlimited=input.duration_unlimited===true,reason=typeof input.reason==='string'?input.reason.trim():'';
@@ -186,7 +197,7 @@ async function updateSettings(input,actor){
  return db.transaction(async transaction=>{
   const current=await one('SELECT * FROM partner_program_settings WHERE singleton FOR UPDATE',[],transaction);
   const template=input.agreement_template_id?await agreementTemplate(input.agreement_template_id,transaction):null;
-  if(enabled&&(!template||!await schemaReady(transaction)))throw fail('Pour activer le programme, configurez une convention et installez d’abord le socle de signature contractuelle.',409);
+  if(enabled&&(!template||!await schemaReady(transaction)||!await financeTermsReady(transaction)))throw fail('Pour activer le programme, configurez une convention et installez d’abord les socles de signature et de commissions.',409);
   if(input.agreement_template_id&&!template)throw fail('Convention partenaire indisponible.',404);
   const version=await one('SELECT coalesce(max(version),0)+1 AS version FROM partner_program_policy_versions',[],transaction);
   const selectedTemplate=input.agreement_template_id||null;

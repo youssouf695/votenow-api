@@ -53,7 +53,7 @@ exports.requestWithdrawal = async (req, res) => {
       if(beneficiary.phone!==selected.phone||beneficiary.method!==selected.method||beneficiary.full_name!==selected.full_name||new Date(beneficiary.verified_at).getTime()!==new Date(selected.verified_at).getTime())throw Object.assign(new Error('Bénéficiaire modifié. Actualisez.'),{status:409});
       const method = beneficiary.method, phone = beneficiary.phone;
       if (!['mtn_momo','orange_money'].includes(method)) throw Object.assign(new Error('Moyen de réception invalide.'), {status:400});
-      const pending = await Withdrawal.findOne({ where: { organizer_id: user.id, status: { [Op.in]: ['pending', 'processing'] } }, transaction });
+      const pending = await Withdrawal.findOne({ where: { organizer_id: user.id, status: { [Op.in]: ['pending', 'processing'] },[Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] }, transaction });
       if (pending) throw Object.assign(new Error('Vous avez déjà une demande en cours.'), { status: 409 });
       if (req.body.event_id) {
         const event = await Event.findOne({ where: { id: req.body.event_id, organizer_id: user.id }, transaction });
@@ -119,7 +119,7 @@ exports.getMyWithdrawals = async (req, res) => {
     const { page = 1, limit = 20, status } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
-    const where = { organizer_id: req.user.id };
+    const where = { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] };
     if (status) where.status = status;
 
     const withdrawals = await Withdrawal.findAndCountAll({
@@ -137,7 +137,7 @@ exports.getMyWithdrawals = async (req, res) => {
 
     // ✅ COUNT corrigé
     const stats = await Withdrawal.findAll({
-      where: { organizer_id: req.user.id },
+      where: { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''") ]},
       attributes: [
         'status',
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'],
@@ -181,7 +181,7 @@ exports.getWithdrawalDetails = async (req, res) => {
     const { id } = req.params;
 
     const withdrawal = await Withdrawal.findOne({
-      where: { id, organizer_id: req.user.id },
+      where: { id, organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] },
       include: [{
         model: Event,
         as: 'event',            // ✅ alias obligatoire
@@ -208,7 +208,7 @@ exports.getWithdrawalDetails = async (req, res) => {
 exports.cancelWithdrawal = async (req, res) => {
   try {
     const result = await sequelize.transaction(async transaction => {
-      const where = { id: req.params.id, organizer_id: req.user.id };
+      const where = { id: req.params.id, organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] };
       const snapshot = await Withdrawal.findOne({ where, transaction });
       let operation;
       if (snapshot?.status === 'processing' && !['recipient_pays_v2', sponsored.POLICY].includes(snapshot.fee_policy)) {
@@ -240,7 +240,7 @@ exports.cancelWithdrawal = async (req, res) => {
 exports.getWithdrawalStats = async (req, res) => {
   try {
     const stats = await Withdrawal.findAll({
-      where: { organizer_id: req.user.id },
+      where: { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] },
       attributes: [
         [sequelize.fn('DATE_TRUNC', 'month', sequelize.col('requested_at')), 'month'],
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'], // ✅ COUNT corrigé

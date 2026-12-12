@@ -487,10 +487,16 @@ exports.getWithdrawals = async (req, res) => {
       {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}) : [], withdrawalIds.length ? sequelize.query(
       'SELECT a.*,u.full_name AS actor_name FROM withdrawal_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.withdrawal_id=ANY($1::uuid[]) ORDER BY a.created_at',
       {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}) : []]);
+    const partnerRows=withdrawalIds.length?await sequelize.query(`SELECT w.id,to_jsonb(w)->>'partner_id' AS partner_id,
+      to_jsonb(w)->>'public_id' AS public_id,p.referral_code,u.full_name AS partner_name FROM withdrawals w
+      LEFT JOIN partners p ON p.id=to_jsonb(w)->>'partner_id' LEFT JOIN users u ON u.id=p.user_id
+      WHERE w.id=ANY($1::uuid[]) AND to_jsonb(w)->>'partner_id' IS NOT NULL`,
+      {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}):[];
     const decisions=await review.decisions(withdrawalIds,true);
     const operationsByWithdrawal = new Map(operations.map(operation => [operation.domain_id, operation]));
     const manualByWithdrawal=new Map();for(const item of manualSettlements)if(!manualByWithdrawal.has(item.withdrawal_id))manualByWithdrawal.set(item.withdrawal_id,item);
     const auditByWithdrawal=new Map();for(const item of withdrawalAudit)auditByWithdrawal.set(item.withdrawal_id,[...(auditByWithdrawal.get(item.withdrawal_id)||[]),item]);
+    const partnerByWithdrawal=new Map(partnerRows.map(item=>[item.id,item]));
 
     res.json({
       total:       withdrawals.count,
@@ -499,7 +505,9 @@ exports.getWithdrawals = async (req, res) => {
       providers,
       withdrawals: withdrawals.rows.map(row => {
         const operation = operationsByWithdrawal.get(row.id);
+        const partner=partnerByWithdrawal.get(row.id);
         return { ...row.toJSON(), review_decision:decisions.get(row.id)||null,
+          withdrawal_type:partner?'partner':'organizer',partner_public_id:partner?.public_id||null,partner_name:partner?.partner_name||null,
           provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null,
           provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null,
           provider_started_at:operation?.started_at??null,provider_error_code:operation?.error_code??null,

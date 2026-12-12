@@ -197,6 +197,7 @@ module.exports = {
   Payment,
   Vote,
   Withdrawal,
+  PartnerCommissionEntry:require('./PartnerCommissionEntry'),
   SubscriptionPlan,
   OrganizerSubscription,
   Commission,

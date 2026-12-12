@@ -16,4 +16,5 @@ router.post('/templates/:id/archive',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV
 router.get('/list',[query('page').optional().isInt({min:1}),query('status').optional().isIn(['pending_agreement','active','suspended'])],run(req=>service.adminPartners(req.query)));
 router.patch('/:id/status',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),body('status').isIn(['active','suspended']),body('reason').isString().isLength({min:10,max:500})],run(req=>service.adminSetStatus(req.params.id,req.body||{},req.user)));
 router.get('/:id/history',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],run(req=>service.adminHistory(req.params.id)));
+router.get('/:id/finance',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],run(req=>require('../services/partnerFinance').adminFinance(req.params.id)));
 module.exports=router;
