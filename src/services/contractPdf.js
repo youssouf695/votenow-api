@@ -63,29 +63,45 @@ function drawMetadata(doc,contract,width){
   doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(8.7).text(String(value),x+151,rowY+6,{width:width-161,height:13,ellipsis:true});
  });
  doc.restore();
+ doc.x=x;
  doc.y=y+height;
 }
 
 function drawBody(doc,body,width){
+ const left=doc.page.margins.left;
+ const pageBottom=()=>doc.page.height-doc.page.margins.bottom;
  const lines=String(body||'').replace(/\r\n?/g,'\n').split('\n');
- for(const sourceLine of lines){
+ for(let index=0;index<lines.length;index++){
+  const sourceLine=lines[index];
   const line=sourceLine.trim();
-  if(!line){doc.moveDown(.48);continue;}
+  if(!line){
+   if(doc.y+10>pageBottom())doc.addPage();
+   doc.x=left;doc.moveDown(.48);continue;
+  }
   const isArticle=/^Article\s+\d+\b/i.test(line);
   const isSection=/^(?:CONDITIONS\b|CONSENTEMENT\b|APPROBATION\b|ANNEXE\b)/i.test(line);
   if(isArticle||isSection){
-   doc.moveDown(isSection ? .65 : .42);
+   const headingFont=isSection?'Helvetica-Bold':'Helvetica-Bold';
+   const headingSize=isSection?9.5:10.5;
+   const headingWidth=isSection?width-18:width;
+   const headingHeight=doc.heightOfString(line,{width:headingWidth,font:headingFont,fontSize:headingSize,lineGap:2});
+   if(doc.y+headingHeight+(isSection?55:42)>pageBottom())doc.addPage();
+   doc.x=left;doc.moveDown(isSection ? .65 : .42);
    if(isSection){
     const y=doc.y;
     doc.roundedRect(doc.page.margins.left,y-2,width,22,3).fill('#EEF2F1');
-    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(9.5).text(line,doc.page.margins.left+9,y+4,{width:width-18,lineBreak:false});
+    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(9.5).text(line,left+9,y+4,{width:width-18,lineGap:2});
     doc.y=y+25;
    }else{
-    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(10.5).text(line,{width,lineGap:2,paragraphGap:3});
+    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(10.5).text(line,left,doc.y,{width,lineGap:2,paragraphGap:3});
    }
    continue;
   }
-  doc.fillColor('#293A40').font('Helvetica').fontSize(9.5).text(line,{width,lineGap:3,paragraphGap:5,align:'left'});
+  const nextIsHeading=/^(?:Article\s+\d+\b|CONDITIONS\b|CONSENTEMENT\b|APPROBATION\b|ANNEXE\b)/i.test(lines[index+1]?.trim()||'');
+  const paragraphHeight=doc.heightOfString(line,{width,font:'Helvetica',fontSize:9.5,lineGap:3});
+  if(nextIsHeading&&doc.y+paragraphHeight>pageBottom())doc.addPage();
+  doc.x=left;
+  doc.fillColor('#293A40').font('Helvetica').fontSize(9.5).text(line,left,doc.y,{width,lineGap:3,paragraphGap:5,align:'justify'});
  }
 }
 
@@ -126,6 +142,7 @@ function generate(contract,signature=null,options={}){
   doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(20).text(contract.title,{width,lineGap:2});
   doc.moveDown(.9);
   drawMetadata(doc,contract,width);
+  doc.x=left;
   doc.moveDown(1.1);
   drawBody(doc,contract.rendered||contract.body||'',width);
   if(signature)drawSignatureProof(doc,signature,width);
