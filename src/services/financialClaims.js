@@ -117,28 +117,78 @@ async function reply(user,key,input,admin){
   return {ok:true};
  });
 }
+const MAX_ATTACHMENT_BYTES=5*1024*1024,MAX_AUDIO_BYTES=2*1024*1024,MAX_AUDIO_SECONDS=120;
+function vint(buffer,offset,keepMarker=false){
+ if(offset>=buffer.length||buffer[offset]===0)return null;let length=1,mask=0x80;while(length<=8&&!(buffer[offset]&mask)){length++;mask>>=1;}if(length>8||offset+length>buffer.length)return null;
+ let value=BigInt(keepMarker?buffer[offset]:buffer[offset]&(mask-1));for(let i=1;i<length;i++)value=(value<<8n)|BigInt(buffer[offset+i]);
+ if(!keepMarker&&value===(1n<<BigInt(7*length))-1n)return {length,unknown:true};
+ return {length,value};
+}
+function ebmlElements(buffer,start,end){const out=[];for(let offset=start;offset+2<=end;){const id=vint(buffer,offset,true);if(!id)break;const size=vint(buffer,offset+id.length);if(!size)break;const dataStart=offset+id.length+size.length;const dataEnd=size.unknown?end:Math.min(end,dataStart+Number(size.value));if(dataEnd<dataStart)break;out.push({id:Number(id.value),start:dataStart,end:dataEnd});if(dataEnd<=offset)break;offset=dataEnd;}return out;}
+function readUnsigned(buffer,start,end){let value=0n;for(let i=start;i<end;i++)value=(value<<8n)|BigInt(buffer[i]);return Number(value);}
+function webmDuration(buffer){
+ const root=ebmlElements(buffer,0,buffer.length),segment=root.find(x=>x.id===0x18538067);if(!segment)return null;let scale=1000000,duration=null,maxBlock=0,hasAudio=buffer.includes(Buffer.from('A_OPUS')),hasVideo=/V_(?:VP8|VP9|AV1)/.test(buffer.toString('latin1'));
+ if(!hasAudio||hasVideo)return null;
+ for(const child of ebmlElements(buffer,segment.start,segment.end)){
+  if(child.id===0x1549A966){for(const item of ebmlElements(buffer,child.start,child.end)){if(item.id===0x2AD7B1)scale=readUnsigned(buffer,item.start,item.end);if(item.id===0x4489){const size=item.end-item.start;const number=size===4?buffer.readFloatBE(item.start):size===8?buffer.readDoubleBE(item.start):NaN;if(Number.isFinite(number))duration=number*scale/1e9;}}}
+  if(child.id===0x1F43B675){let clusterTime=0;const blocks=[];for(const item of ebmlElements(buffer,child.start,child.end)){if(item.id===0xE7)clusterTime=readUnsigned(buffer,item.start,item.end);if(item.id===0xA3)blocks.push(item);}
+   for(const block of blocks){const track=vint(buffer,block.start);if(!track||block.start+track.length+3>block.end)continue;const pos=block.start+track.length,relative=buffer.readInt16BE(pos),seconds=(clusterTime+relative)*scale/1e9;if(Number.isFinite(seconds))maxBlock=Math.max(maxBlock,seconds);}
+  }
+ }
+ const fromBlocks=maxBlock>0?maxBlock+0.12:null;return duration&&fromBlocks?Math.max(duration,fromBlocks):duration||fromBlocks;
+}
+function oggOpusDuration(buffer){
+ if(!buffer.includes(Buffer.from('OpusHead'))||buffer.includes(Buffer.from('\x80theora')))return null;let offset=0,lastGranule=-1n;
+ while(offset+27<=buffer.length){const page=buffer.indexOf(Buffer.from('OggS'),offset);if(page<0||page+27>buffer.length)break;const count=buffer[page+26];if(page+27+count>buffer.length)break;let payload=0;for(let i=0;i<count;i++)payload+=buffer[page+27+i];const end=page+27+count+payload;if(end>buffer.length)break;const granule=buffer.readBigUInt64LE(page+6);if(granule!==0xffffffffffffffffn&&granule>lastGranule)lastGranule=granule;offset=end;}
+ return lastGranule<0n?null:Number(lastGranule)/48000;
+}
+function mp4AudioDuration(buffer){
+ const boxes=(start,end)=>{const out=[];for(let offset=start;offset+8<=end;){let size=buffer.readUInt32BE(offset),header=8;if(size===1){if(offset+16>end)break;const wide=buffer.readBigUInt64BE(offset+8);if(wide>BigInt(Number.MAX_SAFE_INTEGER))break;size=Number(wide);header=16;}else if(size===0)size=end-offset;if(size<header||offset+size>end)break;out.push({type:buffer.toString('latin1',offset+4,offset+8),start:offset+header,end:offset+size});offset+=size;}return out;};
+ const top=boxes(0,buffer.length),ftyp=top.find(x=>x.type==='ftyp'),moov=top.find(x=>x.type==='moov');if(!ftyp||!moov)return null;let audio=false,video=false;
+ for(const track of boxes(moov.start,moov.end).filter(x=>x.type==='trak')){const mdia=boxes(track.start,track.end).find(x=>x.type==='mdia');if(!mdia)continue;const hdlr=boxes(mdia.start,mdia.end).find(x=>x.type==='hdlr');if(!hdlr||hdlr.start+12>hdlr.end)continue;const handler=buffer.toString('latin1',hdlr.start+8,hdlr.start+12);if(handler==='soun')audio=true;if(handler==='vide')video=true;}
+ if(!audio||video)return null;const mvhd=boxes(moov.start,moov.end).find(x=>x.type==='mvhd');if(!mvhd)return null;const payload=mvhd.start;if(payload+20>mvhd.end)return null;const version=buffer[payload];let timescale,duration;if(version===0){timescale=buffer.readUInt32BE(payload+12);duration=buffer.readUInt32BE(payload+16);}else if(version===1&&payload+32<=mvhd.end){timescale=buffer.readUInt32BE(payload+20);duration=Number(buffer.readBigUInt64BE(payload+24));}else return null;return timescale>0?duration/timescale:null;
+}
 function mime(buffer){
  if(buffer.subarray(0,5).toString()==='%PDF-')return 'application/pdf';
  if(buffer.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'image/png';
  if(buffer.subarray(0,3).equals(Buffer.from('ffd8ff','hex')))return 'image/jpeg';
+ if(buffer.subarray(0,4).toString()==='RIFF'&&buffer.subarray(8,12).toString()==='WEBP'&&buffer.length>=16&&buffer.readUInt32LE(4)+8===buffer.length)return 'image/webp';
+ if(buffer.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))&&buffer.includes(Buffer.from('webm'))&&buffer.includes(Buffer.from('A_OPUS'))&&!/V_(?:VP8|VP9|AV1)/.test(buffer.toString('latin1')))return 'audio/webm';
+ if(buffer.subarray(0,4).toString()==='OggS'&&buffer.includes(Buffer.from('OpusHead')))return 'audio/ogg';
+ if(buffer.indexOf(Buffer.from('ftyp'))>0&&mp4AudioDuration(buffer)!==null)return 'audio/mp4';
  return null;
 }
-async function upload(user,key,admin,name,buffer,privateFile=false){
- if(!Buffer.isBuffer(buffer)||!buffer.length||buffer.length>1048576||!mime(buffer))throw fail('Justificatif PDF, PNG ou JPEG de 1 Mo maximum.');
+function mediaDuration(buffer,type){if(type==='audio/webm')return webmDuration(buffer);if(type==='audio/ogg')return oggOpusDuration(buffer);if(type==='audio/mp4')return mp4AudioDuration(buffer);return null;}
+async function databaseFileLimit(transaction){
+ const rows=await q(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+  WHERE conrelid=to_regclass('public.financial_claim_files') AND contype='c' AND pg_get_constraintdef(oid) ILIKE '%octet_length(content)%'`,[],transaction);
+ const limits=rows.flatMap(row=>[...row.definition.matchAll(/(?:<=|AND)\s*(\d+)/gi)].map(match=>Number(match[1])));
+ return limits.length?Math.max(...limits):1048576;
+}
+function attachmentLimit(type){return type.startsWith('audio/')?MAX_AUDIO_BYTES:MAX_ATTACHMENT_BYTES;}
+function validateAttachment(buffer){
+ if(!Buffer.isBuffer(buffer)||!buffer.length)throw fail('Le fichier est vide ou illisible.');
+ const type=mime(buffer);if(!type)throw fail('Formats autorisés : audio Opus (WebM, Ogg ou MP4), JPG, PNG, WebP ou PDF. Les vidéos ne sont pas acceptées.');
+ if(buffer.length>attachmentLimit(type))throw fail(type.startsWith('audio/')?'Un message vocal ne peut pas dépasser 2 Mo.':'Une image ou un PDF ne peut pas dépasser 5 Mo.');
+ if(type.startsWith('audio/')){const duration=mediaDuration(buffer,type);if(!Number.isFinite(duration)||duration<=0)throw fail('La durée de ce message vocal ne peut pas être vérifiée. Réenregistrez-le dans un navigateur compatible.');if(duration>MAX_AUDIO_SECONDS+0.15)throw fail('Un message vocal ne peut pas dépasser 120 secondes.');}
+ return type;
+}
+async function upload(user,key,admin,name,buffer,privateFile=false,options={}){
+ const type=validateAttachment(buffer);
  return db.transaction(async transaction=>{
+  if(buffer.length>await databaseFileLimit(transaction))throw fail('La mise à niveau du stockage des pièces jointes est nécessaire avant les fichiers de plus de 1 Mo.',503);
   const claim=await scoped(user,key,admin,transaction,true);
-  if(claim.status==='closed')throw fail('Cette réclamation est clôturée.',409);
+  if(claim.status==='closed')throw fail('Cette conversation est clôturée.',409);
   const count=await one('SELECT count(*)::int AS total FROM financial_claim_files WHERE claim_id=$1',[key],transaction);
-  if(count.total>=20)throw fail('Limite de justificatifs atteinte.',409);
-  const file=await one('INSERT INTO financial_claim_files(id,claim_id,actor_id,name,mime,content,internal) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-   [id(),key,user.id,value(name,150).replace(/[\x00-\x1f\x7f]/g,''),mime(buffer),buffer,admin&&privateFile],transaction);
+  if(count.total>=20)throw fail('Limite de 20 pièces jointes par conversation atteinte.',409);
+  let target=null;
+  if(options.message_reference){if(!ulid(options.message_reference))throw fail('Message introuvable.',404);target=await one('SELECT id FROM financial_claim_messages WHERE id=$1 AND claim_id=$2 AND author_role=$3',[options.message_reference,key,admin?'admin':'user'],transaction);if(!target)throw fail('Message introuvable.',404);const attached=await one('SELECT count(*)::int AS total FROM financial_claim_message_files WHERE message_id=$1',[target.id],transaction);if(attached.total>=3)throw fail('Trois pièces jointes maximum par message.',409);}
+  const safeName=value(name||'piece-jointe',150).replace(/[\\/\x00-\x1f\x7f]/g,'_');
+  const file=await one('INSERT INTO financial_claim_files(id,claim_id,actor_id,name,mime,content,internal) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,name,mime',[id(),key,user.id,safeName,type,buffer,admin&&privateFile],transaction);
   let messageId=null;
-  if(!(admin&&privateFile)){
-   messageId=(await message(claim,user,admin,'📎 '+name,null,transaction)).id;
-   const [ready]=await db.query("SELECT to_regclass('financial_claim_message_files') IS NOT NULL AS yes",{transaction,type:db.QueryTypes.SELECT,logging:false});
-   if(ready?.yes)await q('INSERT INTO financial_claim_message_files(message_id,file_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[messageId,file.id],transaction);
-  }
-  return {...file,message_id:messageId};
+  if(target){messageId=target.id;await q('INSERT INTO financial_claim_message_files(message_id,file_id) VALUES($1,$2)',[messageId,file.id],transaction);}
+  else if(!(admin&&privateFile)&&!options.defer){messageId=(await message(claim,user,admin,`Pièce jointe : ${safeName}`,null,transaction)).id;await q('INSERT INTO financial_claim_message_files(message_id,file_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[messageId,file.id],transaction);}
+  return {...file,message_id:messageId,duration_seconds:type.startsWith('audio/')?mediaDuration(buffer,type):null};
  });
 }
 async function file(user,key,admin,fileId){
@@ -197,4 +247,4 @@ async function notify(){
  }
 }
 const notificationTimer=setInterval(()=>notify().catch(()=>{}),15000);notificationTimer.unref?.();
-module.exports={q,one,fail,id,uuid,ulid,value,scoped,options,create,link,list,detail,reply,upload,file,message,notify,interventionCount};
+module.exports={q,one,fail,id,uuid,ulid,value,scoped,options,create,link,list,detail,reply,upload,file,message,notify,interventionCount,mime,mediaDuration,validateAttachment};

@@ -53,13 +53,14 @@ async function options(user,input={}){await requireReady();const [campaigns,oper
  return {campaigns,operations:[...operations,...cardOperations].sort((a,b)=>new Date(b.updated_at)-new Date(a.updated_at)).slice(0,100)};}
 async function create(user,input){
  await requireReady();
- const subject=claims.value(input.subject,150),body=claims.value(input.message,8000),category=input.category;
+ const subject=claims.value(input.subject,150),category=input.category;
+ const body=typeof input.message==='string'&&input.message.trim()?claims.value(input.message,8000):input.has_attachments===true?'':claims.value(input.message,8000);
  if(!categories.has(category))throw fail('Catégorie de conversation invalide.');
  if(!claims.ulid(input.request_id))throw fail('Référence de demande requise.');
  return db.transaction(async tx=>{
   await q('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`conversation-create:${user.id}:${input.request_id}`],tx);
-  const duplicate=await one('SELECT m.claim_id FROM financial_claim_messages m WHERE m.actor_id=$1 AND m.idempotency_key=$2',[user.id,input.request_id],tx);
-  if(duplicate)return {reference:duplicate.claim_id,duplicate:true};
+  const duplicate=await one('SELECT m.claim_id,m.id FROM financial_claim_messages m WHERE m.actor_id=$1 AND m.idempotency_key=$2',[user.id,input.request_id],tx);
+  if(duplicate)return {reference:duplicate.claim_id,first_message:duplicate.id,duplicate:true};
   let event=null,op=null,operationId=null,operationReference=null;
   if(input.campaign_reference){const campaign=await one('SELECT id FROM events WHERE slug=$1 AND (organizer_id=$2 OR EXISTS(SELECT 1 FROM candidates c JOIN payments p ON p.candidate_id=c.id WHERE c.event_id=events.id AND p.wallet_user_id=$2))',[input.campaign_reference,user.id],tx);if(!campaign)throw fail('Campagne introuvable.',404);event=campaign.id;}
   if(input.operation_reference){if(typeof input.operation_reference!=='string'||input.operation_reference.length>160)throw fail('Opération introuvable.',404);const matches=await operationFor(user,input.operation_reference,tx);
@@ -97,7 +98,8 @@ async function list(user,input,admin){
  if(filter==='closed')where.push(`c.status IN ('closed','resolved')`);
  const rows=await q(`SELECT c.id AS reference,c.subject,c.category,c.status,CASE WHEN $${roleIdx}='admin' THEN c.priority END AS priority,CASE WHEN $${roleIdx}='admin' THEN assignment.full_name END AS assigned_admin,c.last_activity_at,
   CASE WHEN $${roleIdx}='admin' THEN u.full_name ELSE 'VoteNow' END AS interlocutor,
-  lm.body AS last_message,lm.author_role AS last_message_role,lm.created_at AS last_message_at,${unread} AS unread_count,
+  CASE WHEN coalesce(lm.body,'')='' AND EXISTS(SELECT 1 FROM financial_claim_message_files mf JOIN financial_claim_files f ON f.id=mf.file_id WHERE mf.message_id=lm.id AND f.mime LIKE 'audio/%') THEN 'Message vocal' ELSE lm.body END AS last_message,
+  lm.author_role AS last_message_role,lm.created_at AS last_message_at,${unread} AS unread_count,
   (actionm.author_role='${admin?'user':'admin'}') AS waiting_reply ${base} ${where.length?'WHERE '+where.join(' AND '):''}
   ORDER BY c.last_activity_at DESC,c.id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,vals);
  const count=await one(`SELECT count(*)::int AS total ${base} ${where.length?'WHERE '+where.join(' AND '):''}`,vals.slice(0,offsetIdx-2));
@@ -128,8 +130,8 @@ async function messages(user,key,input,admin){
 async function markRead(user,key,admin){await requireReady();return db.transaction(async tx=>{await scoped(user,key,admin,tx,true);const [last]=await q('SELECT id FROM financial_claim_messages WHERE claim_id=$1 ORDER BY id DESC LIMIT 1',[key],tx);if(!last)return {read_at:null};const row=await one(`INSERT INTO financial_claim_reads(claim_id,reader_id,last_message_id,read_at) VALUES($1,$2,$3,clock_timestamp())
   ON CONFLICT(claim_id,reader_id) DO UPDATE SET last_message_id=greatest(financial_claim_reads.last_message_id,excluded.last_message_id),read_at=excluded.read_at RETURNING read_at`,[key,user.id,last.id],tx);return row;});}
 async function reply(user,key,input,admin){
- await requireReady();const body=claims.value(input.body,8000);if(!claims.ulid(input.request_id))throw fail('Référence de message requise.');
- const files=Array.isArray(input.files)?input.files:[];if(files.length>10||files.some(x=>!claims.ulid(x)))throw fail('Pièces jointes invalides.');
+ await requireReady();const body=typeof input.body==='string'&&input.body.trim()?claims.value(input.body,8000):'';if(!claims.ulid(input.request_id))throw fail('Référence de message requise.');
+ const files=Array.isArray(input.files)?input.files:[];if(files.length>3||files.some(x=>!claims.ulid(x)))throw fail('Trois pièces jointes maximum par message.');if(!body&&!files.length)throw fail('Écrivez un message ou ajoutez une pièce jointe.');
  return db.transaction(async tx=>{const claim=await scoped(user,key,admin,tx,true);const duplicate=await one('SELECT id FROM financial_claim_messages WHERE claim_id=$1 AND actor_id=$2 AND idempotency_key=$3',[key,user.id,input.request_id],tx);if(duplicate)return {id:duplicate.id,duplicate:true};
   if(claim.status==='closed')throw fail('Cette conversation est clôturée.',409);
   if(files.length){const owned=await one('SELECT count(*)::int AS n FROM financial_claim_files WHERE claim_id=$1 AND actor_id=$2 AND id=ANY($3::varchar[]) AND NOT internal',[key,user.id,files]);if(owned.n!==files.length)throw fail('Une pièce jointe est inaccessible.',404);}

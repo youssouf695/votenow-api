@@ -14,7 +14,7 @@ function build(admin){
  router.get('/:id/messages',run(req=>conversations.messages(req.user,req.params.id,req.query,admin)));
  router.post('/:id/read',limited('read',60),run(req=>conversations.markRead(req.user,req.params.id,admin)));
  router.post('/:id/messages',limited('message',15),run(req=>conversations.reply(req.user,req.params.id,req.body||{},admin)));
- router.post('/:id/files',limited('file',10),express.raw({limit:'1mb',type:'application/octet-stream'}),run(req=>claims.upload(req.user,req.params.id,admin,req.query.name,req.body,admin&&req.query.private==='true')));
+ router.post('/:id/files',limited('file',10),express.raw({limit:'5mb',type:'application/octet-stream'}),run(req=>claims.upload(req.user,req.params.id,admin,req.query.name,req.body,admin&&req.query.private==='true',{defer:req.query.defer==='true',message_reference:req.query.message_reference})));
  router.get('/:id/files/:file',run(async req=>{const file=await claims.file(req.user,req.params.id,admin,req.params.file);return {name:file.name,mime:file.mime,content:file.content.toString('base64')};}));
  router.get('/:id',run(req=>conversations.detail(req.user,req.params.id,admin)));
  if(admin)router.post('/:id/actions',limited('admin-action',30),run(req=>conversations.adminUpdate(req.user,req.params.id,req.body||{})));
