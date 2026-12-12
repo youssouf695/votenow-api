@@ -1,41 +1,142 @@
 const PDFDocument=require('pdfkit');
 const path=require('node:path');
 const fs=require('node:fs');
-const logo=path.join(__dirname,'../assets/votenow-logo.png');
 
-function generate(contract,signature=null){
+const logo=path.join(__dirname,'../assets/votenow-contract-logo.png');
+const colors={ink:'#17313A',muted:'#64747A',gold:'#C6A04A',line:'#DCE3E2',surface:'#F4F6F6'};
+
+function dateLabel(value){
+ if(!value)return null;
+ const date=new Date(value);
+ return Number.isNaN(date.getTime())?null:`${date.toLocaleString('fr-FR',{timeZone:'UTC'})} UTC`;
+}
+
+function drawHeader(doc,contract){
+ const {left,right}=doc.page.margins,width=doc.page.width-left-right;
+ const x=doc.x,y=doc.y;
+ doc.save();
+ doc.roundedRect(left,27,106,52,9).fill(colors.ink);
+ if(fs.existsSync(logo))doc.image(logo,left+7,30,{fit:[92,46],align:'center',valign:'center'});
+ doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(8).text('VOTENOW  /  CONTRATS',left+126,38,{width:width-126,align:'right',characterSpacing:1.1});
+ doc.fillColor(colors.muted).font('Helvetica').fontSize(8).text(contract.document_label||'Contrat organisateur',left+126,54,{width:width-126,align:'right'});
+ doc.moveTo(left,91).lineTo(left+width,91).lineWidth(1.2).strokeColor(colors.gold).stroke();
+ doc.restore();
+ doc.x=x;doc.y=y;
+}
+
+function drawFooter(doc,contract,preview,page,total){
+ const {left,right}=doc.page.margins,width=doc.page.width-left-right;
+ const y=doc.page.height-48;
+ const bottomMargin=doc.page.margins.bottom;
+ doc.page.margins.bottom=0;
+ doc.save();
+ doc.moveTo(left,y).lineTo(left+width,y).lineWidth(.55).strokeColor(colors.line).stroke();
+ const note=preview?'APERÇU NON CONTRACTUEL · AUCUNE SIGNATURE APPOSÉE':`Référence ${contract.id} · Version ${contract.version}`;
+ doc.fillColor(colors.muted).font('Helvetica').fontSize(7.5).text(note,left,y+9,{width:width-70,lineBreak:false,ellipsis:true});
+ doc.fillColor(colors.muted).font('Helvetica').fontSize(7.5).text(`${page} / ${total}`,left+width-60,y+9,{width:60,align:'right',lineBreak:false});
+ doc.restore();
+ doc.page.margins.bottom=bottomMargin;
+}
+
+function metadata(contract){
+ const values=[
+  ['Référence',contract.id],
+  ['Version',contract.version],
+  ['Type',contract.document_label||'Contrat organisateur'],
+  contract.campaign_title?['Campagne',contract.campaign_title]:null,
+  contract.commission_rate!=null?['Commission VoteNow',`${Number(contract.commission_rate).toLocaleString('fr-FR')} %`]:null,
+  contract.organizer_name?['Organisateur',contract.organizer_name]:null,
+  dateLabel(contract.sent_at||contract.created_at)?['Établissement',dateLabel(contract.sent_at||contract.created_at)]:null
+ ].filter(Boolean);
+ return values;
+}
+
+function drawMetadata(doc,contract,width){
+ const rows=metadata(contract),x=doc.page.margins.left,y=doc.y,rowH=22,pad=10;
+ const height=rows.length*rowH;
+ doc.save();
+ doc.roundedRect(x,y,width,height,5).fill(colors.surface);
+ rows.forEach(([label,value],index)=>{
+  const rowY=y+index*rowH;
+  if(index)doc.moveTo(x+pad,rowY).lineTo(x+width-pad,rowY).lineWidth(.35).strokeColor(colors.line).stroke();
+  doc.fillColor(colors.muted).font('Helvetica').fontSize(8).text(label,x+pad,rowY+7,{width:132,height:12});
+  doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(8.7).text(String(value),x+151,rowY+6,{width:width-161,height:13,ellipsis:true});
+ });
+ doc.restore();
+ doc.y=y+height;
+}
+
+function drawBody(doc,body,width){
+ const lines=String(body||'').replace(/\r\n?/g,'\n').split('\n');
+ for(const sourceLine of lines){
+  const line=sourceLine.trim();
+  if(!line){doc.moveDown(.48);continue;}
+  const isArticle=/^Article\s+\d+\b/i.test(line);
+  const isSection=/^(?:CONDITIONS\b|CONSENTEMENT\b|APPROBATION\b|ANNEXE\b)/i.test(line);
+  if(isArticle||isSection){
+   doc.moveDown(isSection ? .65 : .42);
+   if(isSection){
+    const y=doc.y;
+    doc.roundedRect(doc.page.margins.left,y-2,width,22,3).fill('#EEF2F1');
+    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(9.5).text(line,doc.page.margins.left+9,y+4,{width:width-18,lineBreak:false});
+    doc.y=y+25;
+   }else{
+    doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(10.5).text(line,{width,lineGap:2,paragraphGap:3});
+   }
+   continue;
+  }
+  doc.fillColor('#293A40').font('Helvetica').fontSize(9.5).text(line,{width,lineGap:3,paragraphGap:5,align:'left'});
+ }
+}
+
+function drawSignatureProof(doc,signature,width){
+ const needed=130;
+ if(doc.y+needed>doc.page.height-doc.page.margins.bottom)doc.addPage();
+ doc.moveDown(1.1);
+ const y=doc.y,x=doc.page.margins.left;
+ doc.roundedRect(x,y,width,needed,5).fill(colors.surface);
+ doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(11).text('Preuve d’acceptation électronique',x+13,y+13,{width:width-26});
+ doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(9).text(signature.signer_name,x+13,y+39,{width:width-26});
+ doc.fillColor(colors.muted).font('Helvetica').fontSize(8.5)
+  .text(signature.signer_email,x+13,y+54,{width:width-26})
+  .text(`Consentement enregistré le ${dateLabel(signature.signed_at)}`,x+13,y+68,{width:width-26})
+  .text(`Empreinte du document accepté : ${signature.document_digest}`,x+13,y+84,{width:width-26,characterSpacing:.05});
+ doc.fillColor(colors.muted).font('Helvetica').fontSize(7.5)
+  .text('Consentements enregistrés : lecture intégrale, habilitation à engager l’organisation, acceptation des conditions financières et consentement à la signature électronique.',x+13,y+101,{width:width-26,lineGap:2});
+ doc.y=y+needed;
+}
+
+function generate(contract,signature=null,options={}){
+ const preview=options.preview===true;
  return new Promise((resolve,reject)=>{
-  const doc=new PDFDocument({size:'A4',margin:52,bufferPages:true,info:{
+  const doc=new PDFDocument({size:'A4',margin:{top:112,left:52,right:52,bottom:70},bufferPages:true,info:{
    Title:contract.title,Author:'VoteNow',Subject:`Contrat ${contract.id} · version ${contract.version}`,
-   CreationDate:signature?.signed_at?new Date(signature.signed_at):new Date(contract.sent_at||Date.now())
+   CreationDate:signature?.signed_at?new Date(signature.signed_at):new Date(contract.sent_at||contract.created_at||Date.now())
   }}),chunks=[];
   doc.on('data',chunk=>chunks.push(chunk));
   doc.on('error',reject);
   doc.on('end',()=>resolve(Buffer.concat(chunks)));
+
+  drawHeader(doc,contract);
+  doc.on('pageAdded',()=>drawHeader(doc,contract));
   const left=doc.page.margins.left,width=doc.page.width-left-doc.page.margins.right;
-  if(fs.existsSync(logo))doc.image(logo,left,34,{fit:[54,54]});
-  doc.fillColor('#173a30').font('Helvetica-Bold').fontSize(21).text('VoteNow',left+(fs.existsSync(logo)?64:0),44,{continued:false});
-  doc.fillColor('#66756f').font('Helvetica').fontSize(8).text(contract.document_label||'CONTRAT ORGANISATEUR',left+(fs.existsSync(logo)?64:0),72);
-  doc.moveTo(left,101).lineTo(left+width,101).lineWidth(0.8).strokeColor('#c8d1cc').stroke();
-  doc.moveDown(2.6).fillColor('#173a30').font('Helvetica-Bold').fontSize(18).text(contract.title,{width});
-  doc.moveDown(0.4).fillColor('#50615a').font('Helvetica').fontSize(9)
-   .text(`Référence ${contract.id}   ·   Version ${contract.version}`,{width});
-  if(contract.campaign_title)doc.moveDown(0.3).text(`${contract.document_label==='CONVENTION PARTENAIRE'?'Programme':'Campagne'} : ${contract.campaign_title}`,{width});
-  doc.text(`Organisateur : ${contract.organizer_name||'—'}`,{width});
-  if(contract.commission_rate!=null)doc.text(`Commission applicable : ${Number(contract.commission_rate).toLocaleString('fr-FR')} %`,{width});
-  if(contract.sent_at)doc.text(`Émis le : ${new Date(contract.sent_at).toLocaleString('fr-FR',{timeZone:'UTC'})} UTC`,{width});
-  doc.moveDown(1).moveTo(left,doc.y).lineTo(left+width,doc.y).lineWidth(0.5).strokeColor('#d8dfdb').stroke();
-  doc.moveDown(1).fillColor('#19251f').font('Helvetica').fontSize(10.5).text(contract.rendered||contract.body||'',{width,lineGap:4,paragraphGap:7,align:'left'});
-  if(signature){
-   doc.moveDown(1.5).fillColor('#173a30').font('Helvetica-Bold').fontSize(12).text('Preuve d’acceptation électronique');
-   doc.moveDown(0.4).fillColor('#24322b').font('Helvetica').fontSize(9.5)
-    .text(`Signataire authentifié : ${signature.signer_name} (${signature.signer_email})`,{width})
-    .text(`Date de consentement : ${new Date(signature.signed_at).toLocaleString('fr-FR',{timeZone:'UTC'})} UTC`,{width})
-    .text(`Empreinte du document accepté : ${signature.document_digest}`,{width,characterSpacing:0.1});
-   doc.moveDown(0.8).fillColor('#526159').fontSize(8.5)
-    .text('Consentements enregistrés : lecture intégrale, habilitation à engager l’organisation, acceptation des conditions financières et consentement à la signature électronique.',{width,lineGap:3});
+  doc.y=112;
+  doc.fillColor(colors.muted).font('Helvetica-Bold').fontSize(8).text(preview?'MODÈLE CONTRACTUEL · APERÇU':'CONTRAT · VERSION APPLICABLE',{width,characterSpacing:.7});
+  doc.moveDown(.45);
+  doc.fillColor(colors.ink).font('Helvetica-Bold').fontSize(20).text(contract.title,{width,lineGap:2});
+  doc.moveDown(.9);
+  drawMetadata(doc,contract,width);
+  doc.moveDown(1.1);
+  drawBody(doc,contract.rendered||contract.body||'',width);
+  if(signature)drawSignatureProof(doc,signature,width);
+
+  const range=doc.bufferedPageRange();
+  for(let i=range.start;i<range.start+range.count;i++){
+   doc.switchToPage(i);
+   drawFooter(doc,contract,preview,i+1,range.count);
   }
   doc.end();
  });
 }
+
 module.exports={generate};
