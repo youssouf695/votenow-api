@@ -149,7 +149,7 @@ async function operate(userId,session,action,input) {
     await audit(card,userId,action,transaction);
     return {card:view(card)};
    });
-   if(result.error)throw fail(result.error,result.error==='CARD_RATE_LIMIT'?429:400);
+   if(result.error){if(result.error==='CARD_PIN_WRONG')require('./securityMonitoring').record('pin_failure',{userId,route:'wallet/card'}).catch(()=>{});throw fail(result.error,result.error==='CARD_RATE_LIMIT'?429:400);}
    return result;
   }catch(error){if(!collision(error)||attempt===4)throw error;}
  }

@@ -88,13 +88,15 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
     const endings = {completed: 'COMPLETED', failed: 'FAILED', cancelled: 'CANCELLED'};
     const expected = endings[event.event?.split('.')[1]];
     if (!expected || event.status !== expected || !event.externalId || !event.paymentId) throw failure('Notification KPay invalide');
-    return sequelize.transaction(async transaction => {
+    let recordFailure=false;
+    const applied = await sequelize.transaction(async transaction => {
         const operation = await KpayOperation.findOne({
             where: {external_id: event.externalId},
             transaction,
             lock: transaction.LOCK.UPDATE
         });
         if (!operation) throw failure('Opération inconnue', 404);
+        recordFailure=operation.kind==='DEPOSIT'&&expected==='FAILED'&&operation.status!=='FAILED';
         if ((operation.pricing_snapshot?.provider_selection?.provider_code || 'kpay') !== providerCode) throw failure('Fournisseur incohérent');
         if ((operation.kind !== prefix && !(operation.kind==='WALLET_TOPUP'&&prefix==='DEPOSIT')) || operation.environment !== (providerCode==='kpay'?getConfig().mode:require('./paymentProviders/runtime').environment())) throw failure('Opération incohérente');
         const payout = operation.kind === 'PAYOUT';
@@ -296,6 +298,10 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
         }, {transaction});
         return operation;
     });
+    if(recordFailure&&applied.kind==='DEPOSIT'&&expected==='FAILED'){
+        Payment.findByPk(applied.domain_id,{attributes:['wallet_user_id','ip_address']}).then(payment=>require('./securityMonitoring').record('payment_failure',{userId:payment?.wallet_user_id||null,operationId:applied.id,ip:payment?.ip_address,route:'payments/mobile'})).catch(()=>{});
+    }
+    return applied;
 }
 
 async function organizerSuspended(organizerId, transaction) {

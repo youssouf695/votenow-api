@@ -23,6 +23,7 @@ const auth = async (req, res, next) => {
     req.token = token;
     next();
   } catch (error) {
+    require('../services/securityMonitoring').record('unauthorized_access',{userId:null,ip:req.ip,route:req.path,metadata:{http_status:401}}).catch(()=>{});
     res.status(401).json({ error: 'Veuillez vous authentifier' });
   }
 };
@@ -30,6 +31,7 @@ const auth = async (req, res, next) => {
 const authorize = (...roles) => {
   return (req, res, next) => {
     if (!roles.includes(req.user.role)) {
+      require('../services/securityMonitoring').record('unauthorized_access',{userId:req.user.id,ip:req.ip,route:req.path,metadata:{http_status:403}}).catch(()=>{});
       return res.status(403).json({ 
         error: 'Vous n\'avez pas les droits pour cette action' 
       });

@@ -35,6 +35,7 @@ exports.requestWithdrawal = async (req, res) => {
       if(existing.organizer_id!==req.user.id||existing.amount_fcfa!==amount||existing.beneficiary_id!==req.body.beneficiary_id||(existing.event_id||null)!==(req.body.event_id||null)) throw Object.assign(new Error('Cette référence correspond à une autre demande.'),{status:409});
       const user=await User.findByPk(req.user.id);return res.json({message:'Demande déjà enregistrée',withdrawal:publicWithdrawal(existing),new_balance:user.balance_fcfa});
     }
+    require('../services/securityMonitoring').record('withdrawal_attempt',{userId:req.user.id,ip:req.ip,route:'withdrawals/request'}).catch(()=>{});
     const selected=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
     if(!selected?.verified_at)throw Object.assign(new Error('Sélectionnez un bénéficiaire validé par email.'),{status:400});
     const quote=await withdrawalQuote(amount,selected);

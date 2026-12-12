@@ -5,13 +5,14 @@ const wallet = require('./wallet');
 const campaignFunds = require('./campaignFunds');
 const {WalletEntry} = require('../models/Wallet');
 const {isIP} = require('node:net');
+const security=require('./securityMonitoring');
 
 const failure = (code,status=400) => Object.assign(new Error(code),{code,status});
 const read = (sql,bind=[],transaction) => db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one = async (...args) => (await read(...args))[0];
 let dummyHash;
 
-async function authorize(input,user) {
+async function authorize(input,user,ip) {
   await card.requireReady();
   if (typeof input.pin!=='string'||!/^\d{4}$/.test(input.pin)) throw failure('CARD_PIN_INVALID');
   const number = typeof input.card_number==='string' && input.card_number.length<=24
@@ -24,13 +25,15 @@ async function authorize(input,user) {
   const settings = await card.policy();
   const limited = match && await card.count(match.user_id,'pin',settings.pin_window_seconds)>settings.pin_attempts;
   const hash = match && !limited ? match.pin_hash : await (dummyHash ||= secrets.hashPin('000000'));
-  if (!await secrets.verifyPin(hash,input.pin) || limited || !match?.is_verified || match.status!=='active' || match.pin_length!==4)
+  if (!await secrets.verifyPin(hash,input.pin) || limited || !match?.is_verified || match.status!=='active' || match.pin_length!==4) {
+    security.record('pin_failure',{userId:match?.user_id||user?.id||null,ip,route:'vote/card'}).catch(()=>{});
     throw failure('CARD_AUTH_FAILED',400);
+  }
   return match;
 }
 
 async function vote(input,ip,user) {
-  const match = await authorize(input,user);
+  const match = await authorize(input,user,ip);
   return wallet.spend(user||{id:match.user_id,is_verified:true},input,isIP(ip)?ip:null,match);
 }
 
