@@ -44,6 +44,8 @@ exports.createEvent = async (req, res) => {
 
     const inheritedCommission = await commissionService.resolve(req.user.id);
     const event = await sequelize.transaction(async transaction=>{
+      await User.findByPk(req.user.id,{transaction,lock:transaction.LOCK.UPDATE});
+      const hasPreviousCampaign=await Event.count({where:{organizer_id:req.user.id},transaction});
       const created=await Event.create({
       organizer_id:    req.user.id,
       title,
@@ -64,6 +66,7 @@ exports.createEvent = async (req, res) => {
       status:          'draft'
       },{transaction});
       await require('../services/organizerContracts').createForCampaign(created.id,transaction);
+      if(hasPreviousCampaign===0)await require('../services/adminUserOutreach').recordFirstCampaign(req.user.id,created.id,transaction);
       return created;
     });
 
