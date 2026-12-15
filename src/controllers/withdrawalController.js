@@ -62,7 +62,7 @@ exports.requestWithdrawal = async (req, res) => {
       if(await campaignFunds.available(user.id,req.body.event_id||null,transaction)<amount)
         throw Object.assign(new Error('Fonds disponibles insuffisants pour cette source.'),{status:409,code:'WITHDRAWAL_SOURCE_INSUFFICIENT'});
       const settings=await review.policy(transaction);
-      const processing_mode=review.mode(settings,amount);
+      const {mode:processing_mode,routing}=await review.route(settings,amount,user.id,transaction);
       const binding={actor_id:user.id,actor_kind:'organizer',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,amount,beneficiary_id:beneficiary.id,
         event_id:req.body.event_id||null,method,phone,full_name:beneficiary.full_name,beneficiary_verified_at:new Date(beneficiary.verified_at).toISOString(),
         fee:quote.fee,net:quote.net,fee_policy:quote.policy,pricing_snapshot:quote};
@@ -72,6 +72,7 @@ exports.requestWithdrawal = async (req, res) => {
         beneficiary_verified_at: beneficiary.verified_at,
         beneficiary_id: beneficiary.id, request_key: req.body.authorization_id, destination_name: beneficiary.full_name,
         amount_fcfa: amount, method, destination_phone: phone, status: 'pending' }, { transaction });
+      await review.recordRouting(withdrawal.id,routing,transaction);
       const newBalance = await postWithdrawal(withdrawal, 'reserve', 'request', transaction);
       if(processing_mode==='manual'&&settings.email_notifications)await review.enqueue(withdrawal.id,transaction);
       return { withdrawal, new_balance: newBalance };
@@ -102,7 +103,7 @@ exports.requestWithdrawalOtp=async(req,res)=>{
   const challenge=await authorization.issue(binding);
   try{await authorization.sendChallenge(challenge,user,{language:emailLanguage(req)});}catch(error){await authorization.discard(challenge.id);throw error;}
   res.set('Cache-Control','no-store').json({authorization_id:challenge.id,expires_in:600,retry_after:30,amount,fee:quote.fee,net:quote.net,
-    processing_mode:review.mode(await review.policy(),amount)});
+    processing_mode:(await review.preview(await review.policy(),amount,user.id)).mode});
  }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Envoi du code temporairement indisponible.',code:error.code||'WITHDRAWAL_OTP_UNAVAILABLE'});}
 };
 
@@ -145,11 +146,12 @@ exports.getMyWithdrawals = async (req, res) => {
       raw: true
     });
 
-    const decisions=await review.decisions(withdrawals.rows.map(row=>row.id));
+    const ids=withdrawals.rows.map(row=>row.id);
+    const [decisions,routing]=await Promise.all([review.decisions(ids),review.routing(ids)]);
     const operations=withdrawals.rows.length?await KpayOperation.findAll({where:{kind:'PAYOUT',domain_id:{[Op.in]:withdrawals.rows.map(row=>row.id)}},attributes:['domain_id','status','error_code'],raw:true}):[];
     const operationByWithdrawal=new Map(operations.map(row=>[row.domain_id,row]));
     res.json({
-      withdrawals: withdrawals.rows.map(row=>{const operation=operationByWithdrawal.get(row.id);return {...publicWithdrawal(row),review_decision:decisions.get(row.id)||null,
+      withdrawals: withdrawals.rows.map(row=>{const operation=operationByWithdrawal.get(row.id);return {...publicWithdrawal(row),review_decision:decisions.get(row.id)||null,review_routing:routing.get(row.id)||null,
         technical_block_code:row.technical_block_code||operation?.error_code||null,provider_status:operation?.status||null};}),
       pagination: {
         total: withdrawals.count,
@@ -192,8 +194,8 @@ exports.getWithdrawalDetails = async (req, res) => {
       return res.status(404).json({ error: 'Demande non trouvée' });
     }
 
-    const decisions=await review.decisions([withdrawal.id]);
-    res.json({ withdrawal:{...publicWithdrawal(withdrawal),review_decision:decisions.get(withdrawal.id)||null} });
+    const [decisions,routing]=await Promise.all([review.decisions([withdrawal.id]),review.routing([withdrawal.id])]);
+    res.json({ withdrawal:{...publicWithdrawal(withdrawal),review_decision:decisions.get(withdrawal.id)||null,review_routing:routing.get(withdrawal.id)||null} });
 
   } catch (error) {
     console.error('Erreur getWithdrawalDetails:', error.message);
@@ -273,7 +275,7 @@ exports.quoteWithdrawal = async (req,res) => {
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
   const quote=await withdrawalQuote(amount,beneficiary);
-  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:review.mode(await review.policy(),amount),fee_policy:quote.policy});
+  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:(await review.preview(await review.policy(),amount,req.user.id)).mode,fee_policy:quote.policy});
  }catch(error){
   const code=['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?error.code:error.status?'PAYOUT_QUOTE_REJECTED':'PAYOUT_QUOTE_UNAVAILABLE';
   if((error.status||503)>=500)console.warn('[withdrawals.quote]',{code,status:error.status||503});

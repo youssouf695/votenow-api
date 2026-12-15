@@ -13,10 +13,21 @@
 - `node tests/withdrawal-multiple.test.cjs` : deux retraits successifs avec références propres, solde restant insuffisant, rejeu sans second débit, OTP, bénéficiaire vérifié et seuil manuel : **réussi (2 cas)**.
 - Base PostgreSQL distante existante : test avec données maîtrisées dans un schéma isolé créé puis supprimé, sans utiliser les tables métier ni appeler de prestataire. Le même débit SQL conditionnel que la réservation réelle a été exercé avec deux sessions concurrentes : 300 + 200 FCFA réservés sur 1 000, puis 400 acceptés et 300 concurrents refusés ; après annulation de la première demande, solde disponible 400 et réservations des autres demandes 600. Rejeu de référence sans second débit : **réussi**.
 - `eslint` ciblé sur les deux pages de retrait modifiées, `node --check` des deux contrôleurs et `git diff --check` : **réussis**.
-- L'ancien `tests/withdrawal-flow.test.cjs` est déjà désynchronisé des dépendances actuelles et échoue au chargement de `withdrawalReview`. Il n'a pas été modifié dans cette correction ciblée. Le test de concurrence utilise un schéma isolé ; il ne simule aucun appel au prestataire et ne vérifie pas un solde de trésorerie réel.
+- Le test de concurrence utilise un schéma isolé ; il ne simule aucun appel au prestataire et ne vérifie pas un solde de trésorerie réel.
 
-## Proposition à valider : protection contre le fractionnement
+## Complément : protection cumulative validée
 
-Ajouter une fenêtre glissante et un plafond cumulatif configurables pour le traitement automatique, par organisateur et tous canaux d'initiation confondus. Calculer, sous le verrou transactionnel de l'organisateur, la somme brute des demandes enregistrées dans la fenêtre, y compris celle qui arrive. Si le cumul atteint le plafond, orienter **cette demande** vers la validation manuelle ; conserver la possibilité de demander le retrait si le solde est suffisant. Inclure les demandes déjà soumises même si elles ont été annulées ou rejetées pendant la fenêtre afin d'éviter un contournement par répétition. Prévoir un paramètre de durée, un seuil, un audit de la décision et des exemptions explicites si besoin. **Proposition seulement, non implémentée en attente de validation.**
+- Le réglage existant offre maintenant l'activation de la protection cumulative, son plafond en FCFA et sa fenêtre glissante en minutes. La durée par défaut est **1 440 minutes (24 heures)**. La protection est désactivée tant qu'un plafond n'a pas été choisi ; son activation exige un plafond valide. Le seuil par demande et le choix global du traitement automatique restent distincts.
+- À la création, après verrouillage de l'organisateur, le total brut des retraits de la fenêtre inclut les demandes `pending`, `processing`, `done`, `cancelled` et `rejected`, quel que soit le canal organisateur ou administrateur. Les retraits partenaires sont exclus car ils utilisent une réserve financière distincte. Dès que le total **avec la nouvelle demande** atteint le plafond, la demande reste créée et réservée, avec `processing_mode='manual'`. Aucun système d'exemption individuelle.
+- Le motif `cumulative_limit`, les montants avant/après, le plafond et la fenêtre sont enregistrés dans `withdrawal_review_routing` dans la même transaction que la demande. Les listes organisateur et administrateur affichent ce motif. Le devis et l'OTP donnent une prévision ; la création sous verrou fixe le mode définitif.
+- Migration idempotente : `scripts/migrate-withdrawal-policy.js --apply` doit être exécutée **avant** le déploiement de ce code. Elle n'a pas été appliquée à la base de production dans cette mission, conformément à l'absence de déploiement demandée.
+
+### Vérifications du complément
+
+- `node tests/withdrawal-flow.test.cjs` : **5/5 réussis** après mise à jour des dépendances simulées ; assertions de débit unique, frais, bénéficiaire et absence de double envoi conservées. Le code métier n'a pas été modifié pour ce test.
+- `node tests/withdrawal-multiple.test.cjs` : **2/2 réussis**.
+- `node tests/withdrawal-cumulative.test.cjs` : **3/3 réussis** (seuil inclusif, journalisation, désactivation, seuil individuel et validation des paramètres).
+- PostgreSQL distant, schéma de test créé puis supprimé : calcul réel `withdrawalReview.route` avec deux transactions concurrentes, première automatique et seconde manuelle au franchissement du plafond ; annulations et rejets comptés, demandes expirées et partenaires exclues ; motif enregistré ; désactivation et seuil individuel préservés : **réussi**. Migration SQL exécutée deux fois dans un autre schéma isolé, valeur par défaut 24 heures et index vérifiés : **réussi**.
+- `eslint` ciblé sur la configuration et le formulaire de retrait, vérification de syntaxe des fichiers backend modifiés et `git diff --check` : **réussis**.
 
 Aucun push ni déploiement. Aucun transfert financier réel.

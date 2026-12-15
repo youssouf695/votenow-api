@@ -37,7 +37,10 @@ function fixture({ balance = 10000, verified = true } = {}) {
     'express-validator': { validationResult: () => ({ isEmpty: () => true }) },
     'sequelize': { Op: { in: Symbol('in') } },
     '../services/withdrawalReview': { policy: async () => ({ automatic: true, threshold_fcfa: 6000, email_notifications: false }),
-      mode: (settings, amount) => settings.automatic && amount < settings.threshold_fcfa ? 'automatic' : 'manual' },
+      mode: (settings, amount) => settings.automatic && amount < settings.threshold_fcfa ? 'automatic' : 'manual',
+      route: async (settings, amount) => ({ mode: settings.automatic && amount < settings.threshold_fcfa ? 'automatic' : 'manual', routing: null }),
+      preview: async (settings, amount) => ({ mode: settings.automatic && amount < settings.threshold_fcfa ? 'automatic' : 'manual', routing: null }),
+      recordRouting: async () => {} },
     '../services/sponsoredPayout': { POLICY: 'votenow_pays_v1', quote: async amount => quote(amount),
       limits: async () => ({ minimum: 500, maximum: 100000 }) },
     '../services/withdrawalJournal': { postWithdrawal: async (row, kind) => {

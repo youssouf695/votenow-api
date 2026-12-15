@@ -492,7 +492,7 @@ exports.getWithdrawals = async (req, res) => {
       LEFT JOIN partners p ON p.id=to_jsonb(w)->>'partner_id' LEFT JOIN users u ON u.id=p.user_id
       WHERE w.id=ANY($1::uuid[]) AND to_jsonb(w)->>'partner_id' IS NOT NULL`,
       {bind:[withdrawalIds],type:sequelize.QueryTypes.SELECT,logging:false}):[];
-    const decisions=await review.decisions(withdrawalIds,true);
+    const [decisions,routing]=await Promise.all([review.decisions(withdrawalIds,true),review.routing(withdrawalIds)]);
     const operationsByWithdrawal = new Map(operations.map(operation => [operation.domain_id, operation]));
     const manualByWithdrawal=new Map();for(const item of manualSettlements)if(!manualByWithdrawal.has(item.withdrawal_id))manualByWithdrawal.set(item.withdrawal_id,item);
     const auditByWithdrawal=new Map();for(const item of withdrawalAudit)auditByWithdrawal.set(item.withdrawal_id,[...(auditByWithdrawal.get(item.withdrawal_id)||[]),item]);
@@ -506,7 +506,7 @@ exports.getWithdrawals = async (req, res) => {
       withdrawals: withdrawals.rows.map(row => {
         const operation = operationsByWithdrawal.get(row.id);
         const partner=partnerByWithdrawal.get(row.id);
-        return { ...row.toJSON(), review_decision:decisions.get(row.id)||null,
+        return { ...row.toJSON(), review_decision:decisions.get(row.id)||null,review_routing:routing.get(row.id)||null,
           withdrawal_type:partner?'partner':'organizer',partner_public_id:partner?.public_id||null,partner_name:partner?.partner_name||null,
           provider_code: operation ? operation.pricing_snapshot?.provider_selection?.provider_code ?? 'kpay' : null,
           provider_status: operation?.status ?? null, provider_reference: operation?.provider_reference ?? null,

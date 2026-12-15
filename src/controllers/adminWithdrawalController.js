@@ -67,10 +67,12 @@ exports.createForOrganizer=async(req,res)=>{try{
   if(await campaignFunds.available(organizer.id,eventId,transaction)<amount)throw fail('Fonds disponibles insuffisants pour cette source.',409,'WITHDRAWAL_SOURCE_INSUFFICIENT');
   await authCode.consume(id,req.body.otp_code,bound,transaction);
   const settings=await review.policy(transaction);
+  const {routing}=await review.route(settings,amount,organizer.id,transaction);
   const withdrawal=await Withdrawal.create({organizer_id:organizer.id,event_id:eventId,processing_mode:'manual',fee_policy:quote.policy,
    fee_fcfa:quote.fee,net_fcfa:quote.net,pricing_snapshot:quote,beneficiary_verified_at:recipient.verified_at,beneficiary_id:recipient.id,
    request_key:id,destination_name:recipient.full_name,amount_fcfa:amount,method:recipient.method,destination_phone:recipient.phone,
    status:'pending',initiated_by:req.user.id,initiated_reason:reason},{transaction});
+  await review.recordRouting(withdrawal.id,routing,transaction);
   await postWithdrawal(withdrawal,'reserve','admin_initiated',transaction);
   await read(`INSERT INTO withdrawal_admin_audit(withdrawal_id,actor_id,action,reason,metadata) VALUES($1,$2,'admin_initiated',$3,$4::jsonb)`,
    [withdrawal.id,req.user.id,reason,JSON.stringify({amount_fcfa:amount,beneficiary_id:recipient.id})],transaction);

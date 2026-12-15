@@ -3,15 +3,45 @@ const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.Que
 const one=async (...args)=>(await read(...args))[0];
 const fail=(message,status)=>Object.assign(new Error(message),{status});
 
-const policy=transaction=>one(`SELECT automatic,threshold_fcfa,email_notifications FROM withdrawal_review_policy WHERE singleton${transaction?' FOR SHARE':''}`,[],transaction);
+const policy=transaction=>one(`SELECT automatic,threshold_fcfa,email_notifications,cumulative_enabled,cumulative_threshold_fcfa,cumulative_window_minutes FROM withdrawal_review_policy WHERE singleton${transaction?' FOR SHARE':''}`,[],transaction);
 const mode=(settings,amount)=>!settings.automatic||(settings.threshold_fcfa!==null&&amount>=settings.threshold_fcfa)?'manual':'automatic';
+async function cumulative(settings,amount,organizerId,transaction){
+ if(mode(settings,amount)==='manual'||!settings.cumulative_enabled||settings.cumulative_threshold_fcfa===null)return {mode:mode(settings,amount),routing:null};
+ const row=await one(`SELECT coalesce(sum(w.amount_fcfa),0)::bigint AS total FROM withdrawals w
+  WHERE w.organizer_id=$1 AND coalesce(to_jsonb(w)->>'partner_id','')=''
+   AND w.requested_at>=clock_timestamp()-($2::integer * interval '1 minute')`,
+  [organizerId,settings.cumulative_window_minutes],transaction);
+ const before=BigInt(row?.total||0),after=before+BigInt(amount),limit=BigInt(settings.cumulative_threshold_fcfa);
+ return after>=limit?{mode:'manual',routing:{reason:'cumulative_limit',before:before.toString(),after:after.toString(),
+  limit:limit.toString(),window_minutes:settings.cumulative_window_minutes}}:{mode:'automatic',routing:null};
+}
+function route(settings,amount,organizerId,transaction){
+ if(!transaction)throw new Error('Transaction de retrait requise pour le calcul cumulatif');
+ return cumulative(settings,amount,organizerId,transaction);
+}
+const preview=(settings,amount,organizerId)=>cumulative(settings,amount,organizerId,null);
+const recordRouting=(withdrawalId,routing,transaction)=>routing?read(`INSERT INTO withdrawal_review_routing
+ (withdrawal_id,reason,cumulative_before_fcfa,cumulative_after_fcfa,limit_fcfa,window_minutes)
+ VALUES($1,$2,$3,$4,$5,$6)`,[withdrawalId,routing.reason,routing.before,routing.after,routing.limit,routing.window_minutes],transaction):null;
+async function routing(ids){
+ if(!ids.length)return new Map();
+ const rows=await read('SELECT * FROM withdrawal_review_routing WHERE withdrawal_id=ANY($1::uuid[])',[ids]);
+ return new Map(rows.map(row=>[row.withdrawal_id,row]));
+}
 async function configure(input){
- const {automatic,threshold_fcfa,email_notifications}=input;
+ const current=await policy();
+ const {automatic,threshold_fcfa,email_notifications,cumulative_enabled,cumulative_threshold_fcfa,cumulative_window_minutes}={...current,...input};
  if(typeof automatic!=='boolean'||typeof email_notifications!=='boolean'||
-    (threshold_fcfa!==null&&(!Number.isInteger(threshold_fcfa)||threshold_fcfa<1||threshold_fcfa>2147483647)))
+    typeof cumulative_enabled!=='boolean'||
+    (threshold_fcfa!==null&&(!Number.isInteger(threshold_fcfa)||threshold_fcfa<1||threshold_fcfa>2147483647))||
+    (cumulative_threshold_fcfa!==null&&(!Number.isInteger(cumulative_threshold_fcfa)||cumulative_threshold_fcfa<1||cumulative_threshold_fcfa>2147483647))||
+    !Number.isInteger(cumulative_window_minutes)||cumulative_window_minutes<1||cumulative_window_minutes>43200||
+    (cumulative_enabled&&cumulative_threshold_fcfa===null))
   throw fail('Paramètres de validation invalides.',400);
- return one('UPDATE withdrawal_review_policy SET automatic=$1,threshold_fcfa=$2,email_notifications=$3 WHERE singleton RETURNING automatic,threshold_fcfa,email_notifications',
-  [automatic,threshold_fcfa,email_notifications]);
+ return one(`UPDATE withdrawal_review_policy SET automatic=$1,threshold_fcfa=$2,email_notifications=$3,
+  cumulative_enabled=$4,cumulative_threshold_fcfa=$5,cumulative_window_minutes=$6 WHERE singleton
+  RETURNING automatic,threshold_fcfa,email_notifications,cumulative_enabled,cumulative_threshold_fcfa,cumulative_window_minutes`,
+  [automatic,threshold_fcfa,email_notifications,cumulative_enabled,cumulative_threshold_fcfa,cumulative_window_minutes]);
 }
 const record=(id,actor,action,reason,transaction)=>read(`INSERT INTO withdrawal_review_decisions(withdrawal_id,actor_id,decision,reason)
  VALUES($1,$2,$3,$4)`,[id,actor,action,reason||null],transaction);
@@ -62,4 +92,4 @@ async function notify(){
    [job.withdrawal_id,job.recipient_id,status]);
  }
 }
-module.exports={policy,mode,configure,record,enqueue,decisions,notify};
+module.exports={policy,mode,route,preview,recordRouting,routing,configure,record,enqueue,decisions,notify};
