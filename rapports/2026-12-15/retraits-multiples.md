@@ -20,7 +20,7 @@
 - Le réglage existant offre maintenant l'activation de la protection cumulative, son plafond en FCFA et sa fenêtre glissante en minutes. La durée par défaut est **1 440 minutes (24 heures)**. La protection est désactivée tant qu'un plafond n'a pas été choisi ; son activation exige un plafond valide. Le seuil par demande et le choix global du traitement automatique restent distincts.
 - À la création, après verrouillage de l'organisateur, le total brut des retraits de la fenêtre inclut les demandes `pending`, `processing`, `done`, `cancelled` et `rejected`, quel que soit le canal organisateur ou administrateur. Les retraits partenaires sont exclus car ils utilisent une réserve financière distincte. Dès que le total **avec la nouvelle demande** atteint le plafond, la demande reste créée et réservée, avec `processing_mode='manual'`. Aucun système d'exemption individuelle.
 - Le motif `cumulative_limit`, les montants avant/après, le plafond et la fenêtre sont enregistrés dans `withdrawal_review_routing` dans la même transaction que la demande. Les listes organisateur et administrateur affichent ce motif. Le devis et l'OTP donnent une prévision ; la création sous verrou fixe le mode définitif.
-- Migration idempotente : `scripts/migrate-withdrawal-policy.js --apply` doit être exécutée **avant** le déploiement de ce code. Elle n'a pas été appliquée à la base de production dans cette mission, conformément à l'absence de déploiement demandée.
+- Migration idempotente : `scripts/migrate-withdrawal-policy.js --apply`, à exécuter avant le déploiement du code. Son application sur la base distante partagée est documentée ci-dessous.
 
 ### Vérifications du complément
 
@@ -29,5 +29,13 @@
 - `node tests/withdrawal-cumulative.test.cjs` : **3/3 réussis** (seuil inclusif, journalisation, désactivation, seuil individuel et validation des paramètres).
 - PostgreSQL distant, schéma de test créé puis supprimé : calcul réel `withdrawalReview.route` avec deux transactions concurrentes, première automatique et seconde manuelle au franchissement du plafond ; annulations et rejets comptés, demandes expirées et partenaires exclues ; motif enregistré ; désactivation et seuil individuel préservés : **réussi**. Migration SQL exécutée deux fois dans un autre schéma isolé, valeur par défaut 24 heures et index vérifiés : **réussi**.
 - `eslint` ciblé sur la configuration et le formulaire de retrait, vérification de syntaxe des fichiers backend modifiés et `git diff --check` : **réussis**.
+
+### Application de la migration sur la base partagée
+
+- Cible vérifiée avant écriture : hôte `aws-0-eu-west-1.pooler.supabase.com`, base `postgres`, schéma `public`, connexion distante. La ligne de politique existante était `automatic=true`, `threshold_fcfa=NULL`, `email_notifications=false`. Les nouveaux champs étaient absents.
+- `node scripts/migrate-withdrawal-policy.js --apply` : transaction validée, **réussi**. Aucun transfert financier appelé.
+- Lecture après migration via le service utilisé par `GET /admin/withdrawals/policy` : les trois valeurs existantes sont **inchangées** ; `cumulative_enabled=false`, `cumulative_threshold_fcfa=NULL`, `cumulative_window_minutes=1440`. La table `withdrawal_review_routing`, l'index `withdrawals_organizer_requested_at` et les droits nécessaires du rôle applicatif sont présents.
+- Le formulaire local `Administration > Retraits > Politique de validation` expose bien l'activation, le plafond et la fenêtre, reliés à `GET/PATCH /admin/withdrawals/policy`. Son affichage sur le site de production reste tributaire d'un déploiement ultérieur. Aucun déploiement ni push effectué ; les tests de retrait déjà réussis n'ont pas été relancés lors de cette étape.
+- Commits de l'implémentation : backend `4af0658`, frontend `2ebf067`.
 
 Aucun push ni déploiement. Aucun transfert financier réel.
