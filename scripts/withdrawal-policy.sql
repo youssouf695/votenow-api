@@ -1,12 +1,35 @@
 CREATE TABLE IF NOT EXISTS withdrawal_review_policy (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
  automatic boolean NOT NULL DEFAULT true,
- threshold_fcfa integer CHECK(threshold_fcfa>0),
- email_notifications boolean NOT NULL DEFAULT false
+ threshold_fcfa integer DEFAULT 400000 CHECK(threshold_fcfa>0),
+ email_notifications boolean NOT NULL DEFAULT false,
+ cumulative_enabled boolean NOT NULL DEFAULT true,
+ cumulative_threshold_fcfa integer DEFAULT 400000 CHECK(cumulative_threshold_fcfa>0),
+ cumulative_window_minutes integer NOT NULL DEFAULT 1440 CHECK(cumulative_window_minutes BETWEEN 1 AND 43200),
+ defaults_seed_version integer NOT NULL DEFAULT 1
 );
 ALTER TABLE withdrawal_review_policy ADD COLUMN IF NOT EXISTS cumulative_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE withdrawal_review_policy ADD COLUMN IF NOT EXISTS cumulative_threshold_fcfa integer CHECK(cumulative_threshold_fcfa>0);
 ALTER TABLE withdrawal_review_policy ADD COLUMN IF NOT EXISTS cumulative_window_minutes integer NOT NULL DEFAULT 1440 CHECK(cumulative_window_minutes BETWEEN 1 AND 43200);
+ALTER TABLE withdrawal_review_policy ADD COLUMN IF NOT EXISTS defaults_seed_version integer NOT NULL DEFAULT 0;
+ALTER TABLE withdrawal_review_policy ALTER COLUMN threshold_fcfa SET DEFAULT 400000;
+ALTER TABLE withdrawal_review_policy ALTER COLUMN cumulative_enabled SET DEFAULT true;
+ALTER TABLE withdrawal_review_policy ALTER COLUMN cumulative_threshold_fcfa SET DEFAULT 400000;
+UPDATE withdrawal_review_policy SET
+ threshold_fcfa=coalesce(threshold_fcfa,400000),
+ cumulative_enabled=CASE WHEN cumulative_threshold_fcfa IS NULL THEN true ELSE cumulative_enabled END,
+ cumulative_threshold_fcfa=coalesce(cumulative_threshold_fcfa,400000),
+ defaults_seed_version=1
+ WHERE defaults_seed_version=0;
+ALTER TABLE withdrawal_review_policy ALTER COLUMN defaults_seed_version SET DEFAULT 1;
+DO $$
+BEGIN
+ IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='withdrawal_review_policy'::regclass
+   AND conname='withdrawal_review_policy_cumulative_configured') THEN
+  ALTER TABLE withdrawal_review_policy ADD CONSTRAINT withdrawal_review_policy_cumulative_configured
+   CHECK(NOT cumulative_enabled OR cumulative_threshold_fcfa IS NOT NULL);
+ END IF;
+END $$;
 INSERT INTO withdrawal_review_policy DEFAULT VALUES ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS withdrawal_review_routing (
  withdrawal_id uuid PRIMARY KEY REFERENCES withdrawals(id) ON DELETE RESTRICT,
