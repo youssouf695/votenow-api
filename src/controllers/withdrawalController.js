@@ -54,8 +54,6 @@ exports.requestWithdrawal = async (req, res) => {
       if(beneficiary.phone!==selected.phone||beneficiary.method!==selected.method||beneficiary.full_name!==selected.full_name||new Date(beneficiary.verified_at).getTime()!==new Date(selected.verified_at).getTime())throw Object.assign(new Error('Bénéficiaire modifié. Actualisez.'),{status:409});
       const method = beneficiary.method, phone = beneficiary.phone;
       if (!['mtn_momo','orange_money'].includes(method)) throw Object.assign(new Error('Moyen de réception invalide.'), {status:400});
-      const pending = await Withdrawal.findOne({ where: { organizer_id: user.id, status: { [Op.in]: ['pending', 'processing'] },[Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] }, transaction });
-      if (pending) throw Object.assign(new Error('Vous avez déjà une demande en cours.'), { status: 409 });
       if (req.body.event_id) {
         const event = await Event.findOne({ where: { id: req.body.event_id, organizer_id: user.id }, transaction });
         if (!event) throw Object.assign(new Error('Événement non trouvé'), { status: 404 });
@@ -92,7 +90,6 @@ exports.requestWithdrawalOtp=async(req,res)=>{
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé.'),{status:400});
   if(user.balance_fcfa<amount)throw Object.assign(new Error('Solde insuffisant.'),{status:409});
   const limits=await sponsored.limits(beneficiary.method);if(amount<limits.minimum||amount>limits.maximum)throw Object.assign(new Error('Montant hors des limites effectives du prestataire.'),{status:422});
-  if(await Withdrawal.count({where:{organizer_id:user.id,status:{[Op.in]:['pending','processing']}}}))throw Object.assign(new Error('Une demande de retrait est déjà en cours.'),{status:409});
   if(req.body.event_id){const event=await Event.findOne({where:{id:req.body.event_id,organizer_id:user.id},attributes:['id']});if(!event)throw Object.assign(new Error('Campagne non trouvée.'),{status:404});
     if(!await campaignFunds.ready())throw Object.assign(new Error('Disponibilité isolée de cette campagne non activée.'),{status:503,code:'CAMPAIGN_FUNDS_UNAVAILABLE'});}
   if(await campaignFunds.available(user.id,req.body.event_id||null)<amount)throw Object.assign(new Error('Fonds disponibles insuffisants pour cette source.'),{status:409,code:'WITHDRAWAL_SOURCE_INSUFFICIENT'});

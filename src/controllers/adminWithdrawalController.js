@@ -23,12 +23,9 @@ exports.sendInitiationCode=async(req,res)=>{try{
  if(!Number.isSafeInteger(amount)||amount<1||reason.length<10||reason.length>500)throw fail('Montant et motif valides requis.');
  const organizer=await User.findByPk(req.params.userId);
  if(!organizer||organizer.role!=='organizer'||!organizer.is_verified)throw fail('Organisateur vérifié introuvable.',404);
- const existing=await Withdrawal.findOne({where:{request_key:id}});
- if(existing){if(existing.organizer_id!==organizer.id||existing.amount_fcfa!==amount||existing.beneficiary_id!==req.body.beneficiary_id||existing.initiated_by!==req.user.id)throw fail('Cette référence correspond à une autre demande.',409);return res.json({message:'Demande déjà enregistrée.',withdrawal:existing});}
  const recipient=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:organizer.id,deleted_at:null}});
  if(!recipient?.verified_at)throw fail('Choisissez un bénéficiaire vérifié de cet organisateur.');
  if(Number(organizer.balance_fcfa)<amount)throw fail('Solde organisateur insuffisant.',409,'WITHDRAWAL_BALANCE_INSUFFICIENT');
- if(await Withdrawal.count({where:{organizer_id:organizer.id,status:['pending','processing']}}))throw fail('Un retrait est déjà en cours pour cet organisateur.',409);
  const quote=await asQuote(amount,recipient);
  const eventId=req.body.event_id||null;
  if(eventId){const [event]=await read('SELECT id FROM events WHERE id=$1 AND organizer_id=$2',[eventId,organizer.id]);if(!event)throw fail('Campagne introuvable pour cet organisateur.',404);
@@ -68,7 +65,6 @@ exports.createForOrganizer=async(req,res)=>{try{
   if(!currentRecipient?.verified_at||currentRecipient.phone!==recipient.phone||currentRecipient.full_name!==recipient.full_name||new Date(currentRecipient.verified_at).getTime()!==new Date(recipient.verified_at).getTime())throw fail('Bénéficiaire modifié. Actualisez.',409);
   if(Number(lockedOrganizer.balance_fcfa)<amount)throw fail('Solde organisateur insuffisant.',409,'WITHDRAWAL_BALANCE_INSUFFICIENT');
   if(await campaignFunds.available(organizer.id,eventId,transaction)<amount)throw fail('Fonds disponibles insuffisants pour cette source.',409,'WITHDRAWAL_SOURCE_INSUFFICIENT');
-  if(await Withdrawal.count({where:{organizer_id:organizer.id,status:['pending','processing']},transaction}))throw fail('Un retrait est déjà en cours.',409);
   await authCode.consume(id,req.body.otp_code,bound,transaction);
   const settings=await review.policy(transaction);
   const withdrawal=await Withdrawal.create({organizer_id:organizer.id,event_id:eventId,processing_mode:'manual',fee_policy:quote.policy,
