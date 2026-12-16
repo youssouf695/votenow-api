@@ -1,0 +1,7 @@
+# Mission 59.3.4 — Espace utilisateur partenaire
+
+- L’entrée **Partenaires** du menu utilisateur et organisateur mène à l’adhésion et au tableau de bord. Les conditions réellement enregistrées sont visibles avant adhésion ; la convention intégrale et ses consentements restent obligatoires. Après signature, le tableau de bord s’ouvre directement.
+- Vues distinctes : réseau, campagnes publiques, commissions, retraits et convention. L’accueil présente le lien et le code réels, leur copie et le partage WhatsApp, ainsi que les compteurs et soldes issus des API. Aucun revenu privé des filleuls n’est exposé.
+- L’API `/partners/me` fournit désormais le taux, le périmètre et la durée applicables au non-partenaire. L’annulation d’un retrait utilise la référence publique réellement renvoyée par l’API.
+- Vérification locale ciblée : programme actif, convention disponible, `can_join=true`, taux 300 points de base sur toutes les campagnes sans limite de durée ; URL d’inscription locale avec paramètre `ref`, champ d’inscription raccordé. Un parcours réel de service adhésion → code → convention → signature → archivage PDF a réussi dans une transaction entièrement annulée (`rollback_clean=true`). Les huit fichiers frontend ont été analysés syntaxiquement et `git diff --check` a réussi. La copie et le partage utilisent les mécanismes navigateur existants ; leur interaction visuelle reste à vérifier par le responsable.
+- Aucune migration, aucun push ni déploiement. Skills utilisés : frontend-design et premium-ui-motion.

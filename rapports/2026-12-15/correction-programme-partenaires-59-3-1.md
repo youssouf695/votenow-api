@@ -1,0 +1,7 @@
+# Mission 59.3.1 — Programme partenaires
+
+- Conditions standards actives en base : **3 % du nominal**, toutes les campagnes éligibles, durée indéfinie. La convention de 13 articles fournie par le responsable est installée comme modèle standard ; l’adhésion est ouverte sans configuration administrative préalable.
+- Le calcul prélève la rémunération sur la commission VoteNow et la limite à cette commission si elle est inférieure, conformément à l’article 4. Il préserve les revenus organisateurs, les frais techniques et l’unicité des écritures. Aucune convention signée ni commission historique n’a été réécrite.
+- Migrations appliquées : `migrate-partner-nominal-rewards.js --apply`, puis `migrate-partner-standard-convention.js --apply`. Sauvegardes privées chiffrées et vérifiées avant chacune, dont `/tmp/votenow-partner-convention-2026-12-15/database.dump.gpg` (SHA-256 `e65de181faa208df53b5d2efe8be222737a1e19f2b50e1c72cc2b6e4a5c5d86c`).
+- Correction de lecture des prérequis finance et signature : l’avertissement de migration finance erroné disparaît après redémarrage de l’API locale. Contrôle ciblé : `can_join=true`, 13 articles rendus sans variable restante, déclencheur nominal et plafonnement installés ; pour 10 000 FCFA à 15 %, organisateur 8 500, partenaire 300, VoteNow 1 200.
+- Aucun paiement ni retrait réel, aucun push ni déploiement. La validation juridique de la convention reste à la charge du responsable.
