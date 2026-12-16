@@ -12,7 +12,9 @@ const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.Que
 const one=async(...args)=>(await read(...args))[0];
 const fail=(message,status=400,code='PARTNER_WITHDRAWAL_INVALID')=>Object.assign(new Error(message),{status,code});
 async function ensureReady(){const row=await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AND EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='withdrawals' AND column_name='partner_id') AS ready");if(!row?.ready)throw fail('La migration des commissions partenaires doit être appliquée après livraison du backend compatible.',503,'PARTNER_FINANCE_MIGRATION_REQUIRED');}
-function withdrawalView(row){const value=row?.toJSON?row.toJSON():row;if(!value)return value;const {organizer_id,partner_id,request_key,...safe}=value;return {...safe,id:value.public_id};}
+// Seuls champs communiqués au partenaire ; public_id est l'unique référence d'un retrait.
+const withdrawalFields=['public_id','status','processing_mode','amount_fcfa','fee_fcfa','net_fcfa','method','destination_phone','requested_at','completed_at','rejection_reason'];
+function withdrawalView(row){return row&&Object.fromEntries(withdrawalFields.map(key=>[key,row[key]??null]));}
 async function partnerWithdrawal(id,transaction){return one(`SELECT to_jsonb(w) AS value FROM withdrawals w WHERE w.id=$1`,[id],transaction).then(row=>row?.value||null);}
 async function active(userId,transaction){
  const p=await one(`SELECT p.* FROM partners p JOIN partner_agreements a ON a.id=p.agreement_id AND a.status='signed'
@@ -24,10 +26,10 @@ async function overview(user){
  const p=await one('SELECT id,status FROM partners WHERE user_id=$1',[user.id]);if(!p)throw fail('Compte partenaire introuvable.',404);
  const amounts=await balance(p.id);
  const entries=await read(`SELECT kind,amount_fcfa,created_at FROM partner_commission_entries WHERE partner_id=$1 ORDER BY created_at DESC LIMIT 30`,[p.id]);
- const withdrawals=await read(`SELECT public_id,status,amount_fcfa,fee_fcfa,net_fcfa,method,destination_phone,requested_at,completed_at,technical_block_code,rejection_reason
+ const withdrawals=await read(`SELECT ${withdrawalFields.join(',')}
   FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 30`,[p.id]);
  const beneficiaries=await read(`SELECT id,full_name,phone,method,verified_at FROM withdrawal_beneficiaries WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at`,[user.id]);
- return {partner:{id:p.id,status:p.status},balance:amounts,entries,withdrawals,beneficiaries};
+ return {partner:{status:p.status},balance:amounts,entries,withdrawals,beneficiaries};
 }
 async function makeQuote(user,input){
  await ensureReady();
@@ -41,7 +43,7 @@ async function makeQuote(user,input){
  const pricing=await sponsored.quote(amount,b.method,null,b.phone);
  return {amount,fee:0,net:amount,fee_policy:pricing.policy,processing_mode:review.mode(await review.policy(),amount),beneficiary_id:b.id,pricing_snapshot:pricing,limits};
 }
-async function quote(user,input){const q=await makeQuote(user,input);return {amount:q.amount,fee:0,net:q.net,processing_mode:q.processing_mode,beneficiary_id:q.beneficiary_id,limits:q.limits,expected_policy:q.fee_policy};}
+async function quote(user,input){const q=await makeQuote(user,input);return {amount:q.amount,fee:0,net:q.net,processing_mode:q.processing_mode,limits:q.limits,expected_policy:q.fee_policy};}
 function binding(user,p,b,q){return {actor_id:user.id,actor_kind:'partner',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,partner_id:p.id,
  amount:q.amount,beneficiary_id:b.id,event_id:null,method:b.method,phone:b.phone,full_name:b.full_name,
  beneficiary_verified_at:new Date(b.verified_at).toISOString(),fee:q.fee,net:q.net,fee_policy:q.fee_policy,pricing_snapshot:q.pricing_snapshot};}
@@ -103,7 +105,7 @@ async function adminFinance(partnerId){
  await ensureReady();
  const p=await one(`SELECT p.id,p.status,u.full_name,u.email FROM partners p JOIN users u ON u.id=p.user_id WHERE p.id=$1`,[partnerId]);
  if(!p)throw fail('Partenaire introuvable.',404);
- return {partner:p,balance:await balance(partnerId),entries:await read(`SELECT kind,payment_id,withdrawal_id,commission_base_fcfa,share_bps,amount_fcfa,created_at FROM partner_commission_entries WHERE partner_id=$1 ORDER BY created_at DESC LIMIT 100`,[partnerId]),
-  withdrawals:await read(`SELECT id,public_id,status,amount_fcfa,fee_fcfa,net_fcfa,method,destination_phone,requested_at,completed_at,technical_block_code,rejection_reason FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 100`,[partnerId])};
+ return {partner:p,balance:await balance(partnerId),entries:await read(`SELECT e.kind,w.public_id AS withdrawal_reference,e.commission_base_fcfa,e.share_bps,e.amount_fcfa,e.created_at FROM partner_commission_entries e LEFT JOIN withdrawals w ON w.id=e.withdrawal_id WHERE e.partner_id=$1 ORDER BY e.created_at DESC LIMIT 100`,[partnerId]),
+  withdrawals:await read(`SELECT public_id,status,amount_fcfa,fee_fcfa,net_fcfa,method,destination_phone,requested_at,completed_at,technical_block_code,rejection_reason FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 100`,[partnerId])};
 }
 module.exports={overview,quote,sendOtp,request,cancel,balance,adminFinance};

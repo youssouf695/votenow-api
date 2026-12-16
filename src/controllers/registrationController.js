@@ -4,7 +4,7 @@ const {sendVerificationEmail}=require('../services/email');
 const {emailLanguage}=require('../templates/transactionalEmail');
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 function digest(id,email,code){if(!env.jwt.secret||env.jwt.secret.length<32)throw fail('Configuration de vérification indisponible',503);return crypto.createHmac('sha256',env.jwt.secret).update(JSON.stringify(['registration',id,email,code])).digest('hex')}
-function error(res,e){console.error('[registration.error]',{name:e.name,code:e.original?.code||e.code||null});res.status(e.status||e.name==='SequelizeUniqueConstraintError'&&409||503).json({error:e.status?e.message:e.name==='SequelizeUniqueConstraintError'?'Email ou téléphone déjà utilisé':'Inscription temporairement indisponible'})}
+function error(res,e){console.error('[registration.error]',{name:e.name,code:e.original?.code||e.code||null});res.status(e.status||e.name==='SequelizeUniqueConstraintError'&&409||503).json({error:e.status?e.message:e.name==='SequelizeUniqueConstraintError'?'Email ou téléphone déjà utilisé':'Inscription temporairement indisponible',...(e.code==='REFERRAL_INVALID'?{code:e.code}:{})})}
 exports.send=async(req,res)=>{try{
  const {full_name,password}=req.body,email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():'',phone=typeof req.body.phone==='string'?req.body.phone.replace(/\D/g,'').replace(/^00/,''):'';
  const manualCode=req.body.referral_code_explicit??req.body.referral_code,linkedCode=req.body.referral_code_from_link;
@@ -23,7 +23,10 @@ exports.send=async(req,res)=>{try{
  await PendingRegistration.upsert({id,email,data,code_hash:digest(id,email,code),attempts:0,expires_at:new Date(Date.now()+15*60000)});
  try{await sendVerificationEmail(email,code,data.full_name,{kind:'registration',language:emailLanguage(req)})}catch{await PendingRegistration.destroy({where:{email,id}});throw fail('Le code n’a pas pu être envoyé. Réessayez plus tard.',503)}
  res.json({message:'Code envoyé par email',expires_in:15});
-}catch(e){error(res,e)}};
+}catch(e){
+ if(e.code==='REFERRAL_INVALID')await require('../middleware/rateLimit').releaseOtpCooldown(req).catch(()=>{});
+ error(res,e);
+}};
 exports.verify=async(req,res)=>{try{
  const email=typeof req.body.email==='string'?req.body.email.trim().toLowerCase():'',code=req.body.code;
  if(typeof code!=='string'||!/^\d{6}$/.test(code))throw fail('Code à six chiffres requis');

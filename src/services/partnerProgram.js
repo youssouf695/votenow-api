@@ -37,11 +37,13 @@ async function validateReferral(value,transaction){
  return partner;
 }
 async function validateRegistrationCode(value,registering){
- const partner=await validateReferral(value);
- if(partner&&(partner.email.toLowerCase()===registering.email.toLowerCase()||
-   (registering.phone&&String(partner.phone||'').replace(/\D/g,'')===String(registering.phone).replace(/\D/g,''))))
-  throw fail('Le parrainage de son propre compte est interdit.',422);
- return partner?partner.id:null;
+ try{
+  const partner=await validateReferral(value);
+  if(partner&&(partner.email.toLowerCase()===registering.email.toLowerCase()||
+    (registering.phone&&String(partner.phone||'').replace(/\D/g,'')===String(registering.phone).replace(/\D/g,''))))
+   throw fail('Le parrainage de son propre compte est interdit.',422);
+  return partner?partner.id:null;
+ }catch(error){if(error.status===422)error.code='REFERRAL_INVALID';throw error;}
 }
 async function attachReferral(userId,value,source,transaction){
  const referral=cleanCode(value);if(!referral)return null;
@@ -71,6 +73,23 @@ async function agreementTemplate(key,transaction){
  return one('SELECT id,title,body FROM partner_agreement_templates WHERE id=$1 AND archived_at IS NULL',[key],transaction);
 }
 function dashboardUrl(code){const url=new URL('/register',require('../config/env').clientUrl);url.searchParams.set('ref',code);return url.toString();}
+function agreementTerms(policy){
+ const rate=(Number(policy.reward_share_bps)/100).toFixed(2).replace(/\.00$/,'');
+ const scope=policy.scope_type==='first_campaign'?'Première campagne uniquement':policy.scope_type==='first_n_campaigns'?`Les ${policy.campaign_limit} premières campagnes`:policy.duration_unlimited?'Durée indéterminée':`Durée de ${policy.duration_days} jours`;
+ const eligibleCampaigns=policy.scope_type==='first_campaign'?'la première campagne éligible du filleul':policy.scope_type==='first_n_campaigns'?`les ${policy.campaign_limit} premières campagnes éligibles du filleul`:'toutes les campagnes éligibles de ses filleuls';
+ const eligibilityDuration=policy.scope_type==='duration'&&!policy.duration_unlimited?`${policy.duration_days} jours`:'indéfinie';
+ const agreementDurationSentence=eligibilityDuration==='indéfinie'?'La présente convention est conclue pour une durée indéterminée à compter de son acceptation.':`La présente convention est conclue pour une durée de ${policy.duration_days} jours à compter de son acceptation.`;
+ return {eligible_share_percent:rate,eligibility_scope:scope,eligible_campaigns:eligibleCampaigns,eligibility_duration:eligibilityDuration,agreement_duration_sentence:agreementDurationSentence};
+}
+// Lecture seule : même modèle et mêmes conditions que l'adhésion, sans créer de dossier.
+async function agreementPreview(user){
+ const policy=await programSettings();
+ const template=policy?.agreement_template_id&&await agreementTemplate(policy.agreement_template_id);
+ if(!policy?.enabled||!template)throw fail('La convention partenaire est indisponible pour le moment.',409);
+ const assigned='attribué(e) à l’adhésion';
+ const values={partner_name:user.full_name,partner_email:user.email,referral_code:assigned,agreement_reference:assigned,agreement_version:assigned,effective_date:assigned,...agreementTerms(policy)};
+ return {title:template.title,body:contractService.renderTemplate(template.body,values,contractService.partnerFields)};
+}
 async function join(user){
  return db.transaction(async transaction=>{
   const policy=await programSettings(transaction),ready=await schemaReady(transaction),financeReady=await financeTermsReady(transaction);
@@ -93,12 +112,7 @@ async function join(user){
   }
   const version=await one('SELECT coalesce(max(version),0)+1 AS version FROM partner_agreements WHERE partner_id=$1',[partnerId],transaction);
   const policyVersion=await one('SELECT version FROM partner_program_policy_versions WHERE effective_at<=clock_timestamp() ORDER BY effective_at DESC,version DESC LIMIT 1',[],transaction);
-  const rate=(Number(policy.reward_share_bps)/100).toFixed(2).replace(/\.00$/,'');
-  const scope=policy.scope_type==='first_campaign'?'Première campagne uniquement':policy.scope_type==='first_n_campaigns'?`Les ${policy.campaign_limit} premières campagnes`:policy.duration_unlimited?'Durée indéterminée':`Durée de ${policy.duration_days} jours`;
-  const eligibleCampaigns=policy.scope_type==='first_campaign'?'la première campagne éligible du filleul':policy.scope_type==='first_n_campaigns'?`les ${policy.campaign_limit} premières campagnes éligibles du filleul`:'toutes les campagnes éligibles de ses filleuls';
-  const eligibilityDuration=policy.scope_type==='duration'&&!policy.duration_unlimited?`${policy.duration_days} jours`:'indéfinie';
-  const agreementDurationSentence=eligibilityDuration==='indéfinie'?'La présente convention est conclue pour une durée indéterminée à compter de son acceptation.':`La présente convention est conclue pour une durée de ${policy.duration_days} jours à compter de son acceptation.`;
-  const values={partner_name:owner.full_name,partner_email:owner.email,referral_code:referralCode,agreement_reference:'',agreement_version:String(version.version),effective_date:new Date().toISOString().slice(0,10),eligible_share_percent:rate,eligibility_scope:scope,eligible_campaigns:eligibleCampaigns,eligibility_duration:eligibilityDuration,agreement_duration_sentence:agreementDurationSentence};
+  const values={partner_name:owner.full_name,partner_email:owner.email,referral_code:referralCode,agreement_reference:'',agreement_version:String(version.version),effective_date:new Date().toISOString().slice(0,10),...agreementTerms(policy)};
   const agreementId=id();values.agreement_reference=agreementId;
   const rendered=contractService.renderTemplate(template.body,values,contractService.partnerFields),digest=createHash('sha256').update(JSON.stringify([template.title,rendered])).digest('hex');
   const agreement=await one(`INSERT INTO partner_agreements(id,partner_id,version,template_id,title,rendered,digest,status,
@@ -259,5 +273,5 @@ async function adminSetStatus(partnerId,input,actor){
  });
 }
 async function adminHistory(partnerId){return read(`SELECT e.action,e.reason,e.created_at,u.full_name AS actor_name FROM partner_admin_events e JOIN users u ON u.id=e.actor_id WHERE e.partner_id=$1 ORDER BY e.created_at DESC`,[partnerId]);}
-module.exports={cleanCode,validateRegistrationCode,attachReferral,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationRead,
+module.exports={cleanCode,validateRegistrationCode,attachReferral,agreementPreview,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationRead,
  settingsAdmin,updateSettings,saveTemplate,archiveTemplate,adminPartners,adminSetStatus,adminHistory,schemaReady};

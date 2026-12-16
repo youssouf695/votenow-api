@@ -23,6 +23,10 @@ async function initializeRateLimits() {
   `);
 }
 
+function bucketKey(scope, identity) {
+  return createHash('sha256').update(JSON.stringify([scope, identity])).digest('hex');
+}
+
 function rateLimit({ scope, limit, seconds, identify }) {
   return async (req, res, next) => {
     try {
@@ -34,9 +38,7 @@ function rateLimit({ scope, limit, seconds, identify }) {
         });
       }
 
-      const key = createHash('sha256')
-        .update(JSON.stringify([scope, identity]))
-        .digest('hex');
+      const key = bucketKey(scope, identity);
 
       const [rows] = await sequelize.query(`
         INSERT INTO api_rate_limits AS bucket (
@@ -126,6 +128,14 @@ const otpCooldown = rateLimit({
   identify: accountIdentifier
 });
 
+// Aucun e-mail envoyé : le délai entre deux envois n'a pas lieu d'être. Le quota horaire reste compté.
+async function releaseOtpCooldown(req) {
+  const identity = await accountIdentifier(req);
+  if (identity) await sequelize.query('DELETE FROM api_rate_limits WHERE bucket_key = $1', {
+    bind: [bucketKey('otp-send-cooldown', identity)]
+  });
+}
+
 const otpSendQuota = rateLimit({
   scope: 'otp-send-quota',
   limit: 5,
@@ -207,6 +217,7 @@ module.exports = {
 
 module.exports = {
   rateLimit,
+  releaseOtpCooldown,
   initializeRateLimits,
   protectSensitiveActions,
   cleanExpiredRateLimits
