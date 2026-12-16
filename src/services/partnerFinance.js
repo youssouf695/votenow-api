@@ -6,6 +6,7 @@ const authorization=require('./withdrawalAuthorization');
 const sponsored=require('./sponsoredPayout');
 const review=require('./withdrawalReview');
 const {postWithdrawal}=require('./withdrawalJournal');
+const {balance}=require('./partnerBalance');
 const id=monotonicFactory();
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one=async(...args)=>(await read(...args))[0];
@@ -17,17 +18,6 @@ async function active(userId,transaction){
  const p=await one(`SELECT p.* FROM partners p JOIN partner_agreements a ON a.id=p.agreement_id AND a.status='signed'
   WHERE p.user_id=$1 AND p.status='active'`,[userId],transaction);
  if(!p)throw fail('Un compte partenaire actif avec convention signée est requis.',403,'PARTNER_NOT_ACTIVE');return p;
-}
-async function balance(partnerId,transaction){
- const row=await one(`SELECT coalesce(sum(amount_fcfa) FILTER(WHERE kind='accrual'),0)::bigint
-  -coalesce(sum(amount_fcfa) FILTER(WHERE kind='reserve'),0)::bigint
-  +coalesce(sum(amount_fcfa) FILTER(WHERE kind='release'),0)::bigint AS available,
-  coalesce(sum(amount_fcfa) FILTER(WHERE kind='accrual'),0)::bigint AS earned,
-  greatest(0,coalesce(sum(amount_fcfa) FILTER(WHERE kind='reserve'),0)
-   -coalesce(sum(amount_fcfa) FILTER(WHERE kind IN('release','settle')),0))::bigint AS reserved,
-  coalesce(sum(amount_fcfa) FILTER(WHERE kind='settle'),0)::bigint AS paid
-  FROM partner_commission_entries WHERE partner_id=$1`,[partnerId],transaction);
- return Object.fromEntries(Object.entries(row||{}).map(([k,v])=>[k,Number(v||0)]));
 }
 async function overview(user){
  await ensureReady();
@@ -78,8 +68,8 @@ async function request(user,input){
   if(Number((await one(`SELECT count(*)::integer AS n FROM withdrawals w WHERE to_jsonb(w)->>'partner_id'=$1 AND w.status IN('pending','processing')`,[p.id],transaction))?.n))throw fail('Une demande partenaire est déjà en cours.',409);
   const current=await balance(p.id,transaction);if(current.available<amount)throw fail('Solde partenaire disponible insuffisant.',409,'PARTNER_BALANCE_INSUFFICIENT');
   const row=await one(`INSERT INTO withdrawals(id,organizer_id,partner_id,public_id,processing_mode,fee_policy,fee_fcfa,net_fcfa,pricing_snapshot,
-   beneficiary_verified_at,beneficiary_id,request_key,destination_name,amount_fcfa,method,destination_phone,status)
-   VALUES($1,$2,$3,$4,$5,$6,0,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,'pending') RETURNING *`,
+   beneficiary_verified_at,beneficiary_id,request_key,destination_name,amount_fcfa,method,destination_phone,status,requested_at,created_at,updated_at)
+   VALUES($1,$2,$3,$4,$5,$6,0,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,'pending',clock_timestamp(),clock_timestamp(),clock_timestamp()) RETURNING *`,
    [randomUUID(),user.id,p.id,id(),mode,q.fee_policy,amount,JSON.stringify(q.pricing_snapshot),b.verified_at,b.id,idempotency,b.full_name,amount,b.method,b.phone],transaction);
   await authorization.consume(idempotency,input.otp_code,binding(user,p,b,q),transaction);
   await postWithdrawal(row,'reserve','partner_request',transaction);

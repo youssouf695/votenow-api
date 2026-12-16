@@ -28,8 +28,7 @@ async function postWithdrawal(withdrawal, kind, source, transaction, operationId
     const {PartnerCommissionEntry}=require('../models');
     if(kind==='reserve'){
       await db.query('SELECT id FROM partners WHERE id=:id FOR UPDATE',{replacements:{id:partnerId},transaction});
-      const [[balance]]=await db.query(`SELECT coalesce(sum(CASE kind WHEN 'accrual' THEN amount_fcfa WHEN 'release' THEN amount_fcfa ELSE -amount_fcfa END),0) AS available
-       FROM partner_commission_entries WHERE partner_id=:id`,{replacements:{id:partnerId},transaction});
+      const balance=await require('./partnerBalance').balance(partnerId,transaction);
       if(BigInt(balance.available)<BigInt(amount))throw Object.assign(new Error('Solde partenaire disponible insuffisant.'),{status:409,code:'PARTNER_BALANCE_INSUFFICIENT'});
     }
     await PartnerCommissionEntry.create({partner_id:partnerId,kind,payment_id:null,withdrawal_id:id,
