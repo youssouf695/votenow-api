@@ -17,13 +17,24 @@ async function schemaReady(transaction){
  return Number(row?.n)===3;
 }
 async function financeTermsReady(transaction){
- const row=await one(`SELECT count(*)::integer AS n FROM information_schema.columns WHERE table_schema=current_schema()
-  AND table_name='partner_agreements' AND column_name IN ('policy_version','reward_share_bps','scope_type','campaign_limit','duration_days','duration_unlimited')`,[],transaction);
- return Number(row?.n)===6&&Boolean((await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AS ready",[],transaction))?.ready);
+ const row=await one(`SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema()
+  AND table_name='partner_agreements' AND column_name IN ('policy_version','reward_share_bps','scope_type','campaign_limit','duration_days','duration_unlimited'))=6
+  AND to_regclass('partner_commission_entries') IS NOT NULL AS ready`,[],transaction);
+ return Boolean(row?.ready);
 }
 async function emailPreferenceReady(transaction){
  return Boolean((await one(`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
   AND table_name='partners' AND column_name='email_notifications_enabled') AS ready`,[],transaction))?.ready);
+}
+// Un schéma migré le reste : seul un résultat entièrement positif est mémorisé,
+// pour qu'une migration appliquée à chaud soit détectée sans redémarrage.
+let migratedSchema=null;
+async function dashboardReadiness(){
+ if(migratedSchema)return migratedSchema;
+ const [signatureReady,financeReady,emailReady]=await Promise.all([schemaReady(),financeTermsReady(),emailPreferenceReady()]);
+ const state={signatureReady,financeReady,emailReady};
+ if(signatureReady&&financeReady&&emailReady)migratedSchema=state;
+ return state;
 }
 function publicLink(slug){const base=require('../config/env').clientUrl;return new URL(`/events/${encodeURIComponent(slug)}`,base).toString();}
 async function programSettings(transaction){return one('SELECT * FROM partner_program_settings WHERE singleton'+(transaction?' FOR SHARE':''),[],transaction);}
@@ -166,32 +177,39 @@ async function agreementPdf(user,agreementId){
  if(digest!==String(row.signed_pdf_digest).trim())throw fail('Le PDF archivé ne correspond pas à sa preuve de signature.',503);
  return {buffer:row.signed_pdf,filename:`VoteNow_Convention_Partenaire_${row.id}.pdf`};
 }
-async function dashboard(user){
- const policy=await programSettings();
- const signatureReady=await schemaReady(),financeReady=await financeTermsReady(),emailReady=await emailPreferenceReady();
- const partner=await one(`SELECT p.id,p.status,p.referral_code,p.joined_at,p.agreement_id,${emailReady?'p.email_notifications_enabled':'NULL::boolean AS email_notifications_enabled'},a.status AS agreement_status,a.title AS agreement_title,a.rendered AS agreement_body,a.digest AS agreement_digest,a.signed_at
-  FROM partners p LEFT JOIN partner_agreements a ON a.id=p.agreement_id WHERE p.user_id=$1`,[user.id]);
- if(!partner)return {program:programView(policy,signatureReady,financeReady),partner:null,organizers:[],campaigns:[],notifications:[]};
- const agreements=await read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
-  FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partner.id]);
- if(partner.status!=='active')return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,joined_at:partner.joined_at,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady},agreements,organizers:[],campaigns:[],notifications:[]};
+async function partnerNotifications(partnerId){
+ // L'alerte de fin de campagne doit être créée avant la lecture de la liste.
  await read(`INSERT INTO partner_notifications(partner_id,kind,event_id,organizer_id)
-  SELECT $1,'campaign_ending_soon',e.id,e.organizer_id FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id
-  WHERE r.partner_id=$1 AND e.status='active' AND e.archived_at IS NULL AND e.ends_at>now() AND e.ends_at<=now()+interval '7 days'
-  ON CONFLICT DO NOTHING`,[partner.id]);
- const organizers=await read(`SELECT u.full_name,r.created_at,COUNT(e.id)::integer AS public_campaign_count
-  FROM partner_referrals r JOIN users u ON u.id=r.organizer_id LEFT JOIN events e ON e.organizer_id=u.id
-   AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
-  WHERE r.partner_id=$1 GROUP BY u.id,r.created_at ORDER BY r.created_at DESC`,[partner.id]);
- const campaigns=await read(`SELECT e.slug,e.title,e.status,e.starts_at,e.ends_at,e.cover_image_url,e.vote_price_fcfa,u.full_name AS organizer_name
-  FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id JOIN users u ON u.id=e.organizer_id
-  WHERE r.partner_id=$1 AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
-  ORDER BY e.created_at DESC LIMIT 100`,[partner.id]);
- const notifications=await read(`SELECT n.kind,n.created_at,n.read_at,u.full_name AS organizer_name,e.title AS campaign_title,
+  SELECT $1::varchar,'campaign_ending_soon',e.id,e.organizer_id FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id
+  WHERE r.partner_id=$1::varchar AND e.status='active' AND e.archived_at IS NULL AND e.ends_at>now() AND e.ends_at<=now()+interval '7 days'
+  ON CONFLICT DO NOTHING`,[partnerId]);
+ return read(`SELECT n.kind,n.created_at,n.read_at,u.full_name AS organizer_name,e.title AS campaign_title,
   CASE WHEN e.slug IS NOT NULL THEN $2||'/events/'||e.slug END AS campaign_url
   FROM partner_notifications n LEFT JOIN users u ON u.id=n.organizer_id LEFT JOIN events e ON e.id=n.event_id
-  WHERE n.partner_id=$1 ORDER BY n.created_at DESC LIMIT 50`,[partner.id,require('../config/env').clientUrl.replace(/\/$/,'')]);
- return {program:programView(policy,signatureReady,financeReady),partner:{id:partner.id,status:partner.status,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),joined_at:partner.joined_at,agreement_status:partner.agreement_status,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
+  WHERE n.partner_id=$1 ORDER BY n.created_at DESC LIMIT 50`,[partnerId,require('../config/env').clientUrl.replace(/\/$/,'')]);
+}
+async function dashboard(user){
+ // to_jsonb : la préférence e-mail vaut null tant que sa colonne n'est pas migrée.
+ const [policy,{signatureReady,financeReady,emailReady},partner]=await Promise.all([programSettings(),dashboardReadiness(),
+  one(`SELECT p.id,p.status,p.referral_code,p.joined_at,(to_jsonb(p)->>'email_notifications_enabled')::boolean AS email_notifications_enabled,a.status AS agreement_status
+   FROM partners p LEFT JOIN partner_agreements a ON a.id=p.agreement_id WHERE p.user_id=$1`,[user.id])]);
+ const program=programView(policy,signatureReady,financeReady);
+ if(!partner)return {program,partner:null,organizers:[],campaigns:[],notifications:[]};
+ const agreementsQuery=()=>read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
+  FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partner.id]);
+ const base={id:partner.id,status:partner.status,joined_at:partner.joined_at,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady};
+ if(partner.status!=='active')return {program,partner:base,agreements:await agreementsQuery(),organizers:[],campaigns:[],notifications:[]};
+ const [agreements,organizers,campaigns,notifications]=await Promise.all([agreementsQuery(),
+  read(`SELECT u.full_name,r.created_at,COUNT(e.id)::integer AS public_campaign_count
+   FROM partner_referrals r JOIN users u ON u.id=r.organizer_id LEFT JOIN events e ON e.organizer_id=u.id
+    AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
+   WHERE r.partner_id=$1 GROUP BY u.id,r.created_at ORDER BY r.created_at DESC`,[partner.id]),
+  read(`SELECT e.slug,e.title,e.status,e.starts_at,e.ends_at,e.cover_image_url,e.vote_price_fcfa,u.full_name AS organizer_name
+   FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id JOIN users u ON u.id=e.organizer_id
+   WHERE r.partner_id=$1 AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
+   ORDER BY e.created_at DESC LIMIT 100`,[partner.id]),
+  partnerNotifications(partner.id)]);
+ return {program,partner:{...base,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),agreement_status:partner.agreement_status},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
 }
 async function notificationPreference(user,enabled){
  if(typeof enabled!=='boolean')throw fail('Préférence de notification invalide.');

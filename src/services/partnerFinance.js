@@ -22,13 +22,13 @@ async function active(userId,transaction){
  if(!p)throw fail('Un compte partenaire actif avec convention signée est requis.',403,'PARTNER_NOT_ACTIVE');return p;
 }
 async function overview(user){
- await ensureReady();
- const p=await one('SELECT id,status FROM partners WHERE user_id=$1',[user.id]);if(!p)throw fail('Compte partenaire introuvable.',404);
- const amounts=await balance(p.id);
- const entries=await read(`SELECT kind,amount_fcfa,created_at FROM partner_commission_entries WHERE partner_id=$1 ORDER BY created_at DESC LIMIT 30`,[p.id]);
- const withdrawals=await read(`SELECT ${withdrawalFields.join(',')}
-  FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 30`,[p.id]);
- const beneficiaries=await read(`SELECT id,full_name,phone,method,verified_at FROM withdrawal_beneficiaries WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at`,[user.id]);
+ const [,p]=await Promise.all([ensureReady(),one('SELECT id,status FROM partners WHERE user_id=$1',[user.id])]);
+ if(!p)throw fail('Compte partenaire introuvable.',404);
+ const [amounts,entries,withdrawals,beneficiaries]=await Promise.all([balance(p.id),
+  read(`SELECT kind,amount_fcfa,created_at FROM partner_commission_entries WHERE partner_id=$1 ORDER BY created_at DESC LIMIT 30`,[p.id]),
+  read(`SELECT ${withdrawalFields.join(',')}
+   FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 30`,[p.id]),
+  read(`SELECT id,full_name,phone,method,verified_at FROM withdrawal_beneficiaries WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at`,[user.id])]);
  return {partner:{status:p.status},balance:amounts,entries,withdrawals,beneficiaries};
 }
 async function makeQuote(user,input){
