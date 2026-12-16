@@ -17,4 +17,6 @@ router.get('/list',[query('page').optional().isInt({min:1}),query('status').opti
 router.patch('/:id/status',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/),body('status').isIn(['active','suspended']),body('reason').isString().isLength({min:10,max:500})],run(req=>service.adminSetStatus(req.params.id,req.body||{},req.user)));
 router.get('/:id/history',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],run(req=>service.adminHistory(req.params.id)));
 router.get('/:id/finance',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],run(req=>require('../services/partnerFinance').adminFinance(req.params.id)));
+router.get('/:id/agreements/:agreementId/pdf',[param(['id','agreementId']).matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],async(req,res)=>{res.set('Cache-Control','no-store, private');try{if(!validationResult(req).isEmpty())return res.status(400).json({error:'Vérifiez les informations saisies.'});const file=await service.adminAgreementPdf(req.params.id,req.params.agreementId);res.type('application/pdf').attachment(file.filename).send(file.buffer);}catch(error){res.status(error.status||503).json({error:error.status?error.message:'PDF temporairement indisponible.'});}});
+router.get('/:id',[param('id').matches(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/)],run(req=>service.adminPartner(req.params.id)));
 module.exports=router;

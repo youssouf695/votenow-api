@@ -168,15 +168,31 @@ async function sign(user,agreementId,input){
   return agreementDetail(user,row.id,transaction);
  });
 }
-async function agreementPdf(user,agreementId){
- const row=await one(`SELECT a.id,a.status,a.signed_pdf,a.signed_pdf_digest,a.title,p.user_id FROM partner_agreements a
-  JOIN partners p ON p.id=a.partner_id WHERE a.id=$1 AND p.user_id=$2`,[agreementId,user.id]);
+function signedPdfFile(row){
  if(!row)throw fail('Convention partenaire introuvable.',404);
  if(row.status!=='signed'||!row.signed_pdf)throw fail('La convention doit être signée avant le téléchargement.',409);
  const digest=createHash('sha256').update(row.signed_pdf).digest('hex');
  if(digest!==String(row.signed_pdf_digest).trim())throw fail('Le PDF archivé ne correspond pas à sa preuve de signature.',503);
  return {buffer:row.signed_pdf,filename:`VoteNow_Convention_Partenaire_${row.id}.pdf`};
 }
+async function agreementPdf(user,agreementId){
+ return signedPdfFile(await one(`SELECT a.id,a.status,a.signed_pdf,a.signed_pdf_digest FROM partner_agreements a
+  JOIN partners p ON p.id=a.partner_id WHERE a.id=$1 AND p.user_id=$2`,[agreementId,user.id]));
+}
+async function adminAgreementPdf(partnerId,agreementId){
+ return signedPdfFile(await one('SELECT id,status,signed_pdf,signed_pdf_digest FROM partner_agreements WHERE id=$1 AND partner_id=$2',[agreementId,partnerId]));
+}
+// Lectures communes à l'espace partenaire et à la fiche administrateur.
+const agreementVersions=partnerId=>read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
+ FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partnerId]);
+const referredOrganizers=partnerId=>read(`SELECT u.full_name,r.created_at,COUNT(e.id)::integer AS public_campaign_count
+ FROM partner_referrals r JOIN users u ON u.id=r.organizer_id LEFT JOIN events e ON e.organizer_id=u.id
+  AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
+ WHERE r.partner_id=$1 GROUP BY u.id,r.created_at ORDER BY r.created_at DESC`,[partnerId]);
+const referredCampaigns=partnerId=>read(`SELECT e.slug,e.title,e.status,e.starts_at,e.ends_at,e.cover_image_url,e.vote_price_fcfa,u.full_name AS organizer_name
+ FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id JOIN users u ON u.id=e.organizer_id
+ WHERE r.partner_id=$1 AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
+ ORDER BY e.created_at DESC LIMIT 100`,[partnerId]);
 async function partnerNotifications(partnerId){
  // L'alerte de fin de campagne doit être créée avant la lecture de la liste.
  await read(`INSERT INTO partner_notifications(partner_id,kind,event_id,organizer_id)
@@ -195,19 +211,9 @@ async function dashboard(user){
    FROM partners p LEFT JOIN partner_agreements a ON a.id=p.agreement_id WHERE p.user_id=$1`,[user.id])]);
  const program=programView(policy,signatureReady,financeReady);
  if(!partner)return {program,partner:null,organizers:[],campaigns:[],notifications:[]};
- const agreementsQuery=()=>read(`SELECT id,version,title,rendered AS body,digest,status,sent_at,signed_at
-  FROM partner_agreements WHERE partner_id=$1 ORDER BY version DESC`,[partner.id]);
  const base={id:partner.id,status:partner.status,joined_at:partner.joined_at,email_notifications_enabled:partner.email_notifications_enabled,email_notifications_ready:emailReady};
- if(partner.status!=='active')return {program,partner:base,agreements:await agreementsQuery(),organizers:[],campaigns:[],notifications:[]};
- const [agreements,organizers,campaigns,notifications]=await Promise.all([agreementsQuery(),
-  read(`SELECT u.full_name,r.created_at,COUNT(e.id)::integer AS public_campaign_count
-   FROM partner_referrals r JOIN users u ON u.id=r.organizer_id LEFT JOIN events e ON e.organizer_id=u.id
-    AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
-   WHERE r.partner_id=$1 GROUP BY u.id,r.created_at ORDER BY r.created_at DESC`,[partner.id]),
-  read(`SELECT e.slug,e.title,e.status,e.starts_at,e.ends_at,e.cover_image_url,e.vote_price_fcfa,u.full_name AS organizer_name
-   FROM partner_referrals r JOIN events e ON e.organizer_id=r.organizer_id JOIN users u ON u.id=e.organizer_id
-   WHERE r.partner_id=$1 AND e.status IN ('active','paused','closed') AND e.archived_at IS NULL
-   ORDER BY e.created_at DESC LIMIT 100`,[partner.id]),
+ if(partner.status!=='active')return {program,partner:base,agreements:await agreementVersions(partner.id),organizers:[],campaigns:[],notifications:[]};
+ const [agreements,organizers,campaigns,notifications]=await Promise.all([agreementVersions(partner.id),referredOrganizers(partner.id),referredCampaigns(partner.id),
   partnerNotifications(partner.id)]);
  return {program,partner:{...base,referral_code:partner.referral_code,referral_url:dashboardUrl(partner.referral_code),agreement_status:partner.agreement_status},agreements,organizers,campaigns:campaigns.map(row=>({...row,public_url:publicLink(row.slug)})),notifications};
 }
@@ -275,6 +281,13 @@ async function adminPartners(query={}){
   ORDER BY p.joined_at DESC LIMIT 51 OFFSET $3`,[status,term,(page-1)*50]);
  return {items:rows.slice(0,50),has_more:rows.length>50,page};
 }
+async function adminPartner(partnerId){
+ const [partner,organizers,campaigns,agreements]=await Promise.all([
+  one(`SELECT p.id,p.status,p.referral_code,p.joined_at,u.full_name,u.email,u.phone FROM partners p JOIN users u ON u.id=p.user_id WHERE p.id=$1`,[partnerId]),
+  referredOrganizers(partnerId),referredCampaigns(partnerId),agreementVersions(partnerId)]);
+ if(!partner)throw fail('Partenaire introuvable.',404);
+ return {partner,organizers,campaigns,agreements};
+}
 async function adminSetStatus(partnerId,input,actor){
  const target=input.status,reason=typeof input.reason==='string'?input.reason.trim():'';
  if(!['active','suspended'].includes(target)||reason.length<10||reason.length>500)throw fail('Statut ou motif invalide.',400);
@@ -292,4 +305,4 @@ async function adminSetStatus(partnerId,input,actor){
 }
 async function adminHistory(partnerId){return read(`SELECT e.action,e.reason,e.created_at,u.full_name AS actor_name FROM partner_admin_events e JOIN users u ON u.id=e.actor_id WHERE e.partner_id=$1 ORDER BY e.created_at DESC`,[partnerId]);}
 module.exports={cleanCode,validateRegistrationCode,attachReferral,agreementPreview,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationRead,
- settingsAdmin,updateSettings,saveTemplate,archiveTemplate,adminPartners,adminSetStatus,adminHistory,schemaReady};
+ settingsAdmin,updateSettings,saveTemplate,archiveTemplate,adminPartners,adminPartner,adminAgreementPdf,adminSetStatus,adminHistory,schemaReady};
