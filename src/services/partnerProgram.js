@@ -19,11 +19,11 @@ async function schemaReady(transaction){
 async function financeTermsReady(transaction){
  const row=await one(`SELECT count(*)::integer AS n FROM information_schema.columns WHERE table_schema=current_schema()
   AND table_name='partner_agreements' AND column_name IN ('policy_version','reward_share_bps','scope_type','campaign_limit','duration_days','duration_unlimited')`,[],transaction);
- return Number(row?.n)===6&&Boolean(await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AS ready",[],transaction)?.ready);
+ return Number(row?.n)===6&&Boolean((await one("SELECT to_regclass('partner_commission_entries') IS NOT NULL AS ready",[],transaction))?.ready);
 }
 async function emailPreferenceReady(transaction){
- return Boolean(await one(`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
-  AND table_name='partners' AND column_name='email_notifications_enabled') AS ready`,[],transaction)?.ready);
+ return Boolean((await one(`SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+  AND table_name='partners' AND column_name='email_notifications_enabled') AS ready`,[],transaction))?.ready);
 }
 function publicLink(slug){const base=require('../config/env').clientUrl;return new URL(`/events/${encodeURIComponent(slug)}`,base).toString();}
 async function programSettings(transaction){return one('SELECT * FROM partner_program_settings WHERE singleton'+(transaction?' FOR SHARE':''),[],transaction);}
@@ -64,6 +64,7 @@ function canJoin(settings,signatureReady,financeReady){return Boolean(settings?.
 function programView(settings,signatureReady,financeReady){
  const agreementReady=Boolean(settings?.agreement_template_id);
  return {enabled:Boolean(settings?.enabled),can_join:canJoin(settings,signatureReady,financeReady),agreement_ready:agreementReady,signature_ready:signatureReady,finance_ready:financeReady,
+  reward_share_bps:settings?.reward_share_bps??null,scope_type:settings?.scope_type??null,campaign_limit:settings?.campaign_limit??null,duration_days:settings?.duration_days??null,duration_unlimited:settings?.duration_unlimited??null,
   blocker:!settings?.enabled?'disabled':!agreementReady?'agreement_unconfigured':!signatureReady?'contract_migration_required':!financeReady?'partner_finance_migration_required':null};
 }
 async function agreementTemplate(key,transaction){
@@ -94,7 +95,10 @@ async function join(user){
   const policyVersion=await one('SELECT version FROM partner_program_policy_versions WHERE effective_at<=clock_timestamp() ORDER BY effective_at DESC,version DESC LIMIT 1',[],transaction);
   const rate=(Number(policy.reward_share_bps)/100).toFixed(2).replace(/\.00$/,'');
   const scope=policy.scope_type==='first_campaign'?'Première campagne uniquement':policy.scope_type==='first_n_campaigns'?`Les ${policy.campaign_limit} premières campagnes`:policy.duration_unlimited?'Durée indéterminée':`Durée de ${policy.duration_days} jours`;
-  const values={partner_name:owner.full_name,partner_email:owner.email,referral_code:referralCode,agreement_reference:'',agreement_version:String(version.version),effective_date:new Date().toISOString().slice(0,10),eligible_share_percent:rate,eligibility_scope:scope};
+  const eligibleCampaigns=policy.scope_type==='first_campaign'?'la première campagne éligible du filleul':policy.scope_type==='first_n_campaigns'?`les ${policy.campaign_limit} premières campagnes éligibles du filleul`:'toutes les campagnes éligibles de ses filleuls';
+  const eligibilityDuration=policy.scope_type==='duration'&&!policy.duration_unlimited?`${policy.duration_days} jours`:'indéfinie';
+  const agreementDurationSentence=eligibilityDuration==='indéfinie'?'La présente convention est conclue pour une durée indéterminée à compter de son acceptation.':`La présente convention est conclue pour une durée de ${policy.duration_days} jours à compter de son acceptation.`;
+  const values={partner_name:owner.full_name,partner_email:owner.email,referral_code:referralCode,agreement_reference:'',agreement_version:String(version.version),effective_date:new Date().toISOString().slice(0,10),eligible_share_percent:rate,eligibility_scope:scope,eligible_campaigns:eligibleCampaigns,eligibility_duration:eligibilityDuration,agreement_duration_sentence:agreementDurationSentence};
   const agreementId=id();values.agreement_reference=agreementId;
   const rendered=contractService.renderTemplate(template.body,values,contractService.partnerFields),digest=createHash('sha256').update(JSON.stringify([template.title,rendered])).digest('hex');
   const agreement=await one(`INSERT INTO partner_agreements(id,partner_id,version,template_id,title,rendered,digest,status,
@@ -189,7 +193,7 @@ async function markNotificationRead(user,notificationId){
 }
 async function settingsAdmin(){
  const [settings,templates,history]=await Promise.all([
-  programSettings(),read('SELECT id,title,archived_at FROM partner_agreement_templates ORDER BY archived_at NULLS FIRST,id DESC'),
+  programSettings(),read('SELECT id,title,body,created_at,archived_at FROM partner_agreement_templates ORDER BY archived_at NULLS FIRST,id DESC'),
   read('SELECT version,enabled,reward_share_bps,scope_type,campaign_limit,duration_days,duration_unlimited,effective_at,reason,created_at FROM partner_program_policy_versions ORDER BY version DESC LIMIT 50')
  ]);
  return {settings:{...settings,signature_schema_ready:await schemaReady(),finance_schema_ready:await financeTermsReady()},templates,history};
@@ -207,7 +211,7 @@ async function updateSettings(input,actor){
  return db.transaction(async transaction=>{
   const current=await one('SELECT * FROM partner_program_settings WHERE singleton FOR UPDATE',[],transaction);
   const template=input.agreement_template_id?await agreementTemplate(input.agreement_template_id,transaction):null;
-  if(enabled&&(!template||!await schemaReady(transaction)||!await financeTermsReady(transaction)))throw fail('Pour activer le programme, configurez une convention et installez d’abord les socles de signature et de commissions.',409);
+  if(enabled&&(!await schemaReady(transaction)||!await financeTermsReady(transaction)))throw fail('Installez les socles de signature et de commissions avant de configurer le programme.',409);
   if(input.agreement_template_id&&!template)throw fail('Convention partenaire indisponible.',404);
   const version=await one('SELECT coalesce(max(version),0)+1 AS version FROM partner_program_policy_versions',[],transaction);
   const selectedTemplate=input.agreement_template_id||null;

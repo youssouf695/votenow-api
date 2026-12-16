@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS partner_commission_entries (
  withdrawal_id uuid REFERENCES withdrawals(id) ON DELETE RESTRICT,
  policy_version integer,
  commission_base_fcfa integer,
+ nominal_base_fcfa integer,
  share_bps integer,
  amount_fcfa bigint NOT NULL CHECK(amount_fcfa>0),
  operation_id uuid REFERENCES kpay_operations(id) ON DELETE RESTRICT,
@@ -111,7 +112,8 @@ DECLARE item withdrawals%ROWTYPE;
 BEGIN
  IF NEW.kind='accrual' THEN
   IF pg_trigger_depth()<2 OR NOT EXISTS(SELECT 1 FROM payments p WHERE p.id=NEW.payment_id AND p.status::text='success'
-     AND p.commission_amount=NEW.commission_base_fcfa) THEN RAISE EXCEPTION 'Partner accrual requires a confirmed vote'; END IF;
+     AND p.commission_amount=NEW.commission_base_fcfa
+     AND (NEW.nominal_base_fcfa IS NULL OR p.amount_fcfa=NEW.nominal_base_fcfa)) THEN RAISE EXCEPTION 'Partner accrual requires a confirmed vote'; END IF;
  ELSE
   SELECT * INTO STRICT item FROM withdrawals WHERE id=NEW.withdrawal_id AND partner_id=NEW.partner_id FOR UPDATE;
   IF item.amount_fcfa<>NEW.amount_fcfa OR (NEW.kind='reserve' AND item.status<>'pending') THEN
@@ -141,12 +143,11 @@ BEGIN
  SELECT r.partner_id,a.policy_version,a.reward_share_bps,a.scope_type,a.campaign_limit,a.duration_days,a.duration_unlimited,
    a.signed_at,a.signed_pdf_digest,e.organizer_id,e.created_at AS campaign_created,
    (SELECT count(*) FROM events firstn WHERE firstn.organizer_id=e.organizer_id
-     AND firstn.created_at>=a.signed_at AND (firstn.created_at,firstn.id)<=(e.created_at,e.id))::integer AS campaign_rank
+     AND (firstn.created_at,firstn.id)<=(e.created_at,e.id))::integer AS campaign_rank
  INTO p
  FROM partner_referrals r JOIN partners x ON x.id=r.partner_id AND x.status='active'
  JOIN partner_agreements a ON a.id=x.agreement_id AND a.status='signed'
  JOIN events e ON e.id=NEW.event_id AND e.organizer_id=r.organizer_id AND r.created_at<=e.created_at AND e.created_at>=a.signed_at
- JOIN partner_program_settings s ON s.singleton AND s.enabled
  WHERE r.organizer_id=e.organizer_id AND NEW.created_at>=a.signed_at
    AND a.reward_share_bps IS NOT NULL AND a.scope_type IS NOT NULL AND a.signed_pdf_digest IS NOT NULL
    AND a.policy_version IS NOT NULL;
@@ -157,14 +158,15 @@ BEGIN
    WHEN 'duration' THEN p.duration_unlimited OR NEW.created_at<p.signed_at+(p.duration_days||' days')::interval
    ELSE false END;
  IF NOT eligible THEN RETURN NULL; END IF;
- reward:=(NEW.commission_amount::bigint*p.reward_share_bps)/10000;
+ reward:=(NEW.amount_fcfa::bigint*p.reward_share_bps)/10000;
  IF reward<=0 THEN RETURN NULL; END IF;
- INSERT INTO partner_commission_entries(partner_id,kind,payment_id,policy_version,commission_base_fcfa,share_bps,amount_fcfa)
- VALUES(p.partner_id,'accrual',NEW.id,p.policy_version,NEW.commission_amount,p.reward_share_bps,reward)
+ reward:=least(reward,NEW.commission_amount::bigint);
+ INSERT INTO partner_commission_entries(partner_id,kind,payment_id,policy_version,commission_base_fcfa,nominal_base_fcfa,share_bps,amount_fcfa)
+ VALUES(p.partner_id,'accrual',NEW.id,p.policy_version,NEW.commission_amount,NEW.amount_fcfa,p.reward_share_bps,reward)
  ON CONFLICT DO NOTHING;
  IF NOT FOUND AND NOT EXISTS(SELECT 1 FROM partner_commission_entries WHERE payment_id=NEW.id AND partner_id=p.partner_id
    AND kind='accrual' AND amount_fcfa=reward AND policy_version=p.policy_version AND share_bps=p.reward_share_bps
-   AND commission_base_fcfa=NEW.commission_amount) THEN RAISE EXCEPTION 'Partner commission replay mismatch'; END IF;
+   AND commission_base_fcfa=NEW.commission_amount AND nominal_base_fcfa=NEW.amount_fcfa) THEN RAISE EXCEPTION 'Partner commission replay mismatch'; END IF;
  RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS partner_commission_on_vote ON payments;

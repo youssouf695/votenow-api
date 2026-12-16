@@ -24,7 +24,7 @@ const string = (value,max) => {
 const platformFields = ['votenow_name','votenow_address','votenow_registration','votenow_email'];
 const customFields = ['financial_terms','party_obligations','withdrawal_terms','contract_start','contract_end','contract_duration'];
 const contextFields = ['organizer_name','organizer_email','organizer_phone','campaign_title','campaign_start','campaign_end','commission_rate','contract_reference','contract_version'];
-const partnerFields=['partner_name','partner_email','referral_code','agreement_reference','agreement_version','effective_date','eligible_share_percent','eligibility_scope'];
+const partnerFields=['partner_name','partner_email','referral_code','agreement_reference','agreement_version','effective_date','eligible_share_percent','eligibility_scope','eligible_campaigns','eligibility_duration','agreement_duration_sentence'];
 const signatureConsents=['read_full_contract','authority','financial_terms','electronic_signature'];
 function variables(value={},keys) {
   if(!value||typeof value!=='object'||Array.isArray(value)) throw fail('Variables de contrat invalides.');

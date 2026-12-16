@@ -11,12 +11,12 @@ ALTER TABLE partner_agreement_templates ADD COLUMN IF NOT EXISTS created_at time
 
 CREATE TABLE IF NOT EXISTS partner_program_settings (
  singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
- enabled boolean NOT NULL DEFAULT false,
- reward_share_bps integer NOT NULL DEFAULT 0 CHECK(reward_share_bps BETWEEN 0 AND 10000),
- scope_type text NOT NULL DEFAULT 'first_campaign' CHECK(scope_type IN ('first_campaign','first_n_campaigns','duration')),
+ enabled boolean NOT NULL DEFAULT true,
+ reward_share_bps integer NOT NULL DEFAULT 300 CHECK(reward_share_bps BETWEEN 0 AND 10000),
+ scope_type text NOT NULL DEFAULT 'duration' CHECK(scope_type IN ('first_campaign','first_n_campaigns','duration')),
  campaign_limit integer NOT NULL DEFAULT 1 CHECK(campaign_limit BETWEEN 1 AND 10000),
  duration_days integer,
- duration_unlimited boolean NOT NULL DEFAULT false,
+ duration_unlimited boolean NOT NULL DEFAULT true,
  agreement_template_id varchar(26) REFERENCES partner_agreement_templates(id),
  effective_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
