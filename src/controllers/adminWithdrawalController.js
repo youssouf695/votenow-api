@@ -40,7 +40,7 @@ exports.sendInitiationCode=async(req,res)=>{try{
 exports.organizerBeneficiaries=async(req,res)=>{try{
  await allowed(req.user.id);
  const organizer=await User.findByPk(req.params.userId,{attributes:['id','role']});if(!organizer||organizer.role!=='organizer')throw fail('Organisateur introuvable.',404);
- const rows=await WithdrawalBeneficiary.findAll({where:{user_id:organizer.id,deleted_at:null,verified_at:{[require('sequelize').Op.ne]:null}},attributes:['id','full_name','phone','method','verified_at'],order:[['verified_at','DESC']]});
+ const rows=await WithdrawalBeneficiary.findAll({where:{user_id:organizer.id,deleted_at:null,verified_at:{[require('sequelize').Op.ne]:null}},attributes:[['public_id','id'],'full_name','phone','method','verified_at'],order:[['verified_at','DESC']]});
  res.set('Cache-Control','no-store').json({beneficiaries:rows});
 }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Bénéficiaires indisponibles.',code:error.code||'ADMIN_WITHDRAWAL_UNAVAILABLE'});}};
 

@@ -275,7 +275,7 @@ exports.quoteWithdrawal = async (req,res) => {
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id:req.body.beneficiary_id,user_id:req.user.id,deleted_at:null}});
   if(!beneficiary?.verified_at)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
   const quote=await withdrawalQuote(amount,beneficiary);
-  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.id,processing_mode:(await review.preview(await review.policy(),amount,req.user.id)).mode,fee_policy:quote.policy});
+  res.set('Cache-Control','no-store').json({amount,fee:quote.fee,net:quote.net,rate:quote.rate,beneficiary_id:beneficiary.public_id,processing_mode:(await review.preview(await review.policy(),amount,req.user.id)).mode,fee_policy:quote.policy});
  }catch(error){
   const code=['PAYOUT_FEE_COVERAGE_INSUFFICIENT','PAYOUT_TREASURY_INSUFFICIENT'].includes(error.code)?error.code:error.status?'PAYOUT_QUOTE_REJECTED':'PAYOUT_QUOTE_UNAVAILABLE';
   if((error.status||503)>=500)console.warn('[withdrawals.quote]',{code,status:error.status||503});
@@ -285,11 +285,11 @@ exports.quoteWithdrawal = async (req,res) => {
 
 exports.getWithdrawalLimits=async(req,res)=>{
  try{
-  const id=req.query.beneficiary_id;
+  const id=req.beneficiaryId;
   if(typeof id!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id))throw Object.assign(new Error('Bénéficiaire invalide'),{status:400});
   const beneficiary=await WithdrawalBeneficiary.findOne({where:{id,user_id:req.user.id,deleted_at:null,verified_at:{[Op.ne]:null}}});
   if(!beneficiary)throw Object.assign(new Error('Bénéficiaire non validé'),{status:400});
   const limits=await sponsored.limits(beneficiary.method);
-  res.set('Cache-Control','no-store').json({beneficiary_id:id,...limits});
+  res.set('Cache-Control','no-store').json({beneficiary_id:beneficiary.public_id,...limits});
  }catch(error){res.status(error.status||503).json({error:error.status?error.message:'Limites de retrait temporairement indisponibles'});}
 };

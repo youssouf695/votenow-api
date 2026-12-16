@@ -28,7 +28,7 @@ async function overview(user){
   read(`SELECT kind,amount_fcfa,created_at FROM partner_commission_entries WHERE partner_id=$1 ORDER BY created_at DESC LIMIT 30`,[p.id]),
   read(`SELECT ${withdrawalFields.join(',')}
    FROM withdrawals WHERE partner_id=$1 ORDER BY requested_at DESC LIMIT 30`,[p.id]),
-  read(`SELECT id,full_name,phone,method,verified_at FROM withdrawal_beneficiaries WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at`,[user.id])]);
+  read(`SELECT public_id AS id,full_name,phone,method,verified_at FROM withdrawal_beneficiaries WHERE user_id=$1 AND deleted_at IS NULL ORDER BY created_at`,[user.id])]);
  return {partner:{status:p.status},balance:amounts,entries,withdrawals,beneficiaries};
 }
 async function makeQuote(user,input){

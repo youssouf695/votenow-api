@@ -6,6 +6,7 @@ const { auth, authorize } = require('../middleware/auth');
 const router = express.Router();
 const campaignCommission = require('../controllers/campaignCommissionController');
 const adminWithdrawalController=require('../controllers/adminWithdrawalController');
+const {beneficiaryBody}=require('../middleware/beneficiaryReference');
 const {rateLimit}=require('../middleware/rateLimit');
 
 // Toutes les routes admin nécessitent authentification et rôle admin
@@ -89,10 +90,10 @@ router.get('/users/:userId', [
   param('userId').isUUID()
 ], adminController.getUserDetails);
 router.get('/users/:userId/withdrawal-beneficiaries',[param('userId').isUUID()],adminWithdrawalController.organizerBeneficiaries);
-router.post('/users/:userId/withdrawals/authorization-code',[
+router.post('/users/:userId/withdrawals/authorization-code',beneficiaryBody,[
   param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),body('reason').isString().isLength({min:10,max:500})
 ],rateLimit({scope:'admin-withdrawal-otp',limit:3,seconds:3600,identify:req=>req.user.id}),adminWithdrawalController.sendInitiationCode);
-router.post('/users/:userId/withdrawals',[
+router.post('/users/:userId/withdrawals',beneficiaryBody,[
   param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),
   body('reason').isString().isLength({min:10,max:500}),body('authorization_id').isUUID(),body('otp_code').matches(/^\d{6}$/)
 ],adminWithdrawalController.createForOrganizer);

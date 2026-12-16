@@ -9,7 +9,7 @@ const send=require('../services/beneficiaryEmail');
 const {emailLanguage}=require('../templates/transactionalEmail');
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
-function view(row){return {id:row.id,full_name:row.full_name,phone:row.phone,method:row.method,verified_at:row.verified_at,expires_at:row.expires_at,last_sent_at:row.last_sent_at};}
+function view(row){return {id:row.public_id,full_name:row.full_name,phone:row.phone,method:row.method,verified_at:row.verified_at,expires_at:row.expires_at,last_sent_at:row.last_sent_at};}
 function respond(res,error){
  const reference=crypto.randomUUID();
  const sqlState=error.original?.code||error.parent?.code||null;

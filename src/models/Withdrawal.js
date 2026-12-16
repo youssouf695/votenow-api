@@ -120,4 +120,10 @@ Withdrawal.associate = (models) => {
   });
 };
 
+// Réponses HTTP : la clé interne du bénéficiaire n'est jamais sérialisée.
+Withdrawal.prototype.toJSON = function () {
+  const { beneficiary_id, ...values } = this.get({ plain: true });
+  return values;
+};
+
 module.exports = Withdrawal;
