@@ -10,6 +10,7 @@ const {getConfig} = require('../config/kpay');
 const {mobileVoteTariff} = require('../services/votenowFees');
 const {votePrice,quoteBreakdown,commercialPolicy,publicVoteQuote,unavailableKpayTotal,kpayVoteMode,MAX_MOBILE_VOTES,MAX_MOBILE_AMOUNT} = require('../services/votePricing');
 const {networks,depositHealth}=require('../services/paymentProviders/mobileHealth');
+const pendingVotePayment=require('../services/pendingVotePayment');
 const mobileMethod='mobile_money';
 const commercialSupplementSchema=require('../services/commercialSupplementSchema');
 const providerReview=operation=>['UNKNOWN','RECONCILIATION','AWAITING_DETAILS'].includes(operation?.status);
@@ -166,6 +167,11 @@ exports.initiatePayment = async (req, res) => {
                 );
             }
 
+            if (operation.status === 'CREATED') {
+                await pendingVotePayment.claimUnsent(operation.id, {
+                    event_id, candidate_id, phone, request_id, environment: operation.environment,
+                });
+            }
             await dispatch(operation.id);
 
             return res.status(200).json(await responseFor(operation));
@@ -182,6 +188,8 @@ exports.initiatePayment = async (req, res) => {
             const code=sandbox?'KPAY_SANDBOX_CONFIRMATION_REQUIRED':'KPAY_LIVE_CONFIRMATION_REQUIRED';
             throw Object.assign(failure(message,409),{code});
         }
+        const pendingScope={event_id,candidate_id,phone,request_id,environment};
+        await pendingVotePayment.refreshPending(pendingScope);
         const selection={event_id,candidate_id,votes_count:quantity,nominal_budget_fcfa:req.body.nominal_budget_fcfa};
         const initial=await votePrice(selection,undefined,MAX_MOBILE_VOTES);
         const commercial=commercialPolicy(initial.event,'mobile_money');
@@ -204,6 +212,7 @@ exports.initiatePayment = async (req, res) => {
         const externalId=provider.snapshot.provider_selection?.provider_code==='campay'?randomUUID():`vn-v-${paymentId}`;
         try {
             operation=await sequelize.transaction(async transaction=>{
+                await pendingVotePayment.assertNoPending(pendingScope,transaction);
                 const current=await votePrice(selection,transaction,MAX_MOBILE_VOTES);
                 const {quote,policy}=verifyQuote(current,await mobileVoteTariff(transaction));
                 const {price}=current;
@@ -242,7 +251,7 @@ exports.initiatePayment = async (req, res) => {
         if (error.code !== 'PAYMENT_UNAVAILABLE') logPaymentError('[payments.initiate]', error);
 
         return res.status(error.status || 503).json({
-            ...(['PAYMENT_UNAVAILABLE','NO_PAYMENT_PROVIDER','VOTE_QUOTE_CHANGED'].includes(error.code) ? {code:error.code} : {}),
+            ...(['PAYMENT_UNAVAILABLE','NO_PAYMENT_PROVIDER','VOTE_QUOTE_CHANGED','PAYMENT_PENDING'].includes(error.code) ? {code:error.code} : {}),
             error: error.code==='PAYMENT_UNAVAILABLE'||error.code==='NO_PAYMENT_PROVIDER' ? 'Le paiement mobile est indisponible.' : error.status && error.status < 500
                 ? error.message
                 : 'Paiement indisponible. Conservez cette tentative et réessayez sa vérification.',

@@ -13,7 +13,7 @@ function load(file, dependencies) {
     if (name in dependencies) return dependencies[name];
     if (name.startsWith('node:')) return require(name);
     throw new Error(`Unexpected dependency ${name}`);
-  }, console, Date, Map, Set, Buffer});
+  }, console, process, Date, Map, Set, Buffer});
   return module.exports;
 }
 const query = load('services/publicCampaigns.js', {'sequelize': {Op}});
@@ -73,7 +73,7 @@ test('reconciliation retains failureReason and never credits a failed payment', 
    User:{increment:async()=>{credited=true;}},
  };
  const api = load('services/kpayOperations.js', {
-   '../models':models,'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}})},
+   '../models':models,'../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}}),query:async()=>[],QueryTypes:{SELECT:'SELECT'}},
    './withdrawalJournal':{postWithdrawal:async()=>{throw Error('Unexpected payout accounting')}},
    './kpayClient':{getPayment:async()=>({id:'provider',externalId:'ext',amount:100,currency:'XAF',isTest:false,status:'FAILED',failureReason:'INSUFFICIENT_FUNDS'})},
    '../config/kpay':{getConfig:()=>({mode:'production'})},
@@ -92,4 +92,20 @@ test('campaign deletion hooks block individual and bulk removal', () => {
  });
  assert.throws(()=>options.hooks.beforeDestroy(), /supprim/);
  assert.throws(()=>options.hooks.beforeBulkDestroy(), /supprim/);
+});
+test('provider fallback keeps the unsent deposit blocking for concurrent requests', async () => {
+ const operation={id:'op',kind:'DEPOSIT',domain_id:'payment',external_id:'ext',environment:'production',expected_amount:100,status:'CREATED',request_payload:{},
+  pricing_snapshot:{provider_selection:{provider_code:'campay',capability_id:'first'}},async update(values){Object.assign(this,values)}};
+ let marked=false,sent=0,switched=false;
+ const api=load('services/kpayOperations.js',{
+  '../models':{KpayOperation:{findByPk:async()=>operation,update:async()=>{marked=true}},Payment:{update:async()=>{}}},
+  '../config/database':{transaction:async fn=>fn({LOCK:{UPDATE:'UPDATE'}}),query:async()=>[],QueryTypes:{SELECT:'SELECT'}},
+  './withdrawalJournal':{},'./kpayClient':{},'./kpayAmounts':{normalizePhone:v=>v},'../config/kpay':{getConfig:()=>({mode:'production'})},
+  './votePricing':{kpayVoteMode:()=>'live'},'./paymentProviders/runtime':{environment:()=>'production',record:async()=>{}},
+  './paymentProviders/manager':{assertDispatch:async()=>{},
+   replaceUnsentDeposit:async row=>{assert.equal(marked,false);assert.equal(row.status,'CREATED');switched=true;row.pricing_snapshot={provider_selection:{provider_code:'kpay',capability_id:'second'}}},
+   operationAdapter:()=>({initiate:async()=>{if(!switched)throw Object.assign(Error('token'),{code:'PROVIDER_PRE_SEND'});sent++;return {id:'p',externalId:'ext',amount:100,currency:'XAF'}}})},
+ });
+ await api.dispatch('op');
+ assert.equal(sent,1);assert.equal(operation.status,'PENDING');assert.equal(marked,false);
 });

@@ -56,6 +56,8 @@ async function startServer() {
     const reconcileTimer=setInterval(()=>{
       require('./src/services/paymentProviders/campayReconciliation').sweep()
         .catch(error=>console.warn('[campay.reconcile]',error.original?.code||error.code||'unavailable'));
+      require('./src/services/paymentProviders/kpayReconciliation').sweep()
+        .catch(error=>console.warn('[kpay.sweep]',error.original?.code||error.code||'unavailable'));
     },30000);
     reconcileTimer.unref();
     let withdrawalSweep=false;

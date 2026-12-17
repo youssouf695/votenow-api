@@ -53,7 +53,7 @@ function simulate(snapshot) {
  const entries=[];
  const {applyEvent}=load('kpayOperations',{
   './sponsoredPayout':{},'../models':{KpayOperation:{findOne:async()=>operation}},
-  '../config/database':{transaction:fn=>fn({LOCK:{UPDATE:1}})},'./kpayClient':{},
+  '../config/database':{transaction:fn=>fn({LOCK:{UPDATE:1}}),query:async()=>[],QueryTypes:{SELECT:'SELECT'}},'./kpayClient':{},
   '../config/kpay':{getConfig:()=>({mode:'production'})},'./withdrawalJournal':{},
   './votenowFees':{requireTopupAccounting:async()=>{}},
   '../models/Wallet':{WalletTopup:{findByPk:async()=>topup},WalletEntry:{create:async row=>entries.push(row)}},

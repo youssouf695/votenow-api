@@ -482,9 +482,11 @@ async function dispatch(operationId,excludedCapability=null) {
             await require('./paymentProviders/runtime').record(selection,false).catch(()=>{});
         if(error.code==='PROVIDER_PRE_SEND'){
             await restoreUnsent(operation.id);
-            await markUnsentBlock({...error,preSendCode:error.preSendCode||'PROVIDER_AUTH_UNAVAILABLE'}).catch(()=>{});
+            // Bascule de fournisseur : l'envoi reste imminent. Un error_code ici laisserait
+            // pendingVotePayment autoriser une demande concurrente pendant la sélection.
             if(operation.kind!=='PAYOUT'&&!excludedCapability&&selection?.capability_id)
                 return dispatch(operationId,selection.capability_id);
+            await markUnsentBlock({...error,preSendCode:error.preSendCode||'PROVIDER_AUTH_UNAVAILABLE'}).catch(()=>{});
             throw error;
         }
         if (error.code === 'NO_PAYMENT_PROVIDER') {

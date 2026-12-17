@@ -1,0 +1,9 @@
+# Mission 60.2 — Étude de la reprise des paiements Mobile Money (suite de 60.1bis ; étude seule, aucun code)
+- **Vérifier : oui, déjà en place.** Suivi toutes les 3 s pendant 2 min, puis bouton « Vérifier le statut » ; l'API relit CamPay ou KPay (une fois par 15 s au plus). Limite : impossible si l'envoi a expiré avant de recevoir la référence du fournisseur (`UNKNOWN` sans `provider_id`).
+- **Annuler : non.** Ni CamPay ni KPay ne documentent d'annulation par API. Une annulation seulement locale est à proscrire : un débit confirmé ensuite passerait en `RECONCILIATION`, donc votant débité sans vote.
+- **Relancer : oui après échec confirmé** (`FAILED`/`CANCELLED`), avec un nouvel identifiant. Tant que le paiement est en attente, aucune garantie contre un double débit : les deux demandes peuvent être validées.
+- **Double comptabilisation : protégée** (`request_key` unique, verrou, crédit seulement si `pending`). `external_id` est idempotent chez les deux fournisseurs (KPay : 409).
+- **Faille 1 :** le blocage d'une seconde tentative n'existe que dans l'onglet (`sessionStorage`, par candidat) ; un autre onglet ou appareil peut créer un second débit.
+- **Faille 2 :** KPay passe un paiement abandonné à `CANCELLED` après 30 min sans webhook ; seul CamPay a un balayage automatique (30 s). Côté KPay, le paiement reste en attente si le votant ne revient pas.
+- **Solution minimale :** (1) étendre le balayage à KPay ; (2) refuser côté serveur une nouvelle demande si le même numéro a déjà un paiement en attente pour la campagne ; (3) après 2 min, écran « Demande non reçue ? » : code USSD, vérification, puis « Réessayer » dès l'échec confirmé. Sans migration ; lot CRITIQUE (tests, relecture).
+- **À confirmer auprès des fournisseurs :** délai d'expiration CamPay (non documenté) ; application des 30 min de KPay aux demandes directes sur téléphone ; traitement des `UNKNOWN` sans référence.
