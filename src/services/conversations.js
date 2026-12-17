@@ -87,18 +87,20 @@ function filtersFor(input,admin){
 async function list(user,input,admin){
  await requireReady();const {vals,where,filter}=filtersFor({...input,user_id:user.id},admin),current=Math.max(1,Math.min(10000,Number.parseInt(input.page,10)||1)),limit=Math.max(1,Math.min(50,Number.parseInt(input.limit,10)||20));
  const reader=admin?user.id:user.id;vals.push(reader);const readerIdx=vals.length;vals.push(admin?'admin':'user');const roleIdx=vals.length;vals.push(limit+1);const limitIdx=vals.length;vals.push((current-1)*limit);const offsetIdx=vals.length;
+ // Le rôle est référencé ici pour que le comptage, qui partage ces paramètres, les utilise tous.
  const base=`FROM financial_claims c JOIN users u ON u.id=c.organizer_id LEFT JOIN users assignment ON assignment.id=c.assigned_admin
- LEFT JOIN financial_claim_reads r ON r.claim_id=c.id AND r.reader_id=$${readerIdx}
- LEFT JOIN LATERAL(SELECT id,body,author_role,created_at FROM financial_claim_messages WHERE claim_id=c.id ORDER BY id DESC LIMIT 1) lm ON true
+ LEFT JOIN financial_claim_reads r ON r.claim_id=c.id AND r.reader_id=$${readerIdx} AND $${roleIdx}::text IS NOT NULL
+ LEFT JOIN LATERAL(SELECT id,body,author_role,created_at FROM financial_claim_messages WHERE claim_id=c.id AND author_role<>'system' ORDER BY id DESC LIMIT 1) lm ON true
  LEFT JOIN LATERAL(SELECT author_role FROM financial_claim_messages WHERE claim_id=c.id AND author_role<>'system' ORDER BY id DESC LIMIT 1) actionm ON true`;
  const unread=`(SELECT count(*)::int FROM financial_claim_messages m WHERE m.claim_id=c.id AND m.id>coalesce(r.last_message_id,'') AND m.author_role<>$${roleIdx} AND (m.author_role<>'system' OR m.actor_id IS DISTINCT FROM $${readerIdx}))`;
  if(filter==='unread')where.push(`${unread}>0`);
- if(filter==='waiting_reply')where.push(`actionm.author_role='${admin?'user':'admin'}'`);
+ if(filter==='waiting_reply')where.push(`actionm.author_role='${admin?'user':'admin'}' AND c.status NOT IN ('closed','resolved')`);
  if(filter==='working')where.push(`c.status IN ('working','documents','provider')`);
  if(filter==='closed')where.push(`c.status IN ('closed','resolved')`);
  const rows=await q(`SELECT c.id AS reference,c.subject,c.category,c.status,CASE WHEN $${roleIdx}='admin' THEN c.priority END AS priority,CASE WHEN $${roleIdx}='admin' THEN assignment.full_name END AS assigned_admin,c.last_activity_at,
   CASE WHEN $${roleIdx}='admin' THEN u.full_name ELSE 'VoteNow' END AS interlocutor,
-  CASE WHEN coalesce(lm.body,'')='' AND EXISTS(SELECT 1 FROM financial_claim_message_files mf JOIN financial_claim_files f ON f.id=mf.file_id WHERE mf.message_id=lm.id AND f.mime LIKE 'audio/%') THEN 'Message vocal' ELSE lm.body END AS last_message,
+  CASE WHEN coalesce(lm.body,'')='' AND EXISTS(SELECT 1 FROM financial_claim_message_files mf JOIN financial_claim_files f ON f.id=mf.file_id WHERE mf.message_id=lm.id AND f.mime LIKE 'audio/%') THEN 'Message vocal'
+   WHEN coalesce(lm.body,'')='' AND EXISTS(SELECT 1 FROM financial_claim_message_files mf WHERE mf.message_id=lm.id) THEN 'Pièce jointe' ELSE lm.body END AS last_message,
   lm.author_role AS last_message_role,lm.created_at AS last_message_at,${unread} AS unread_count,
   (actionm.author_role='${admin?'user':'admin'}') AS waiting_reply ${base} ${where.length?'WHERE '+where.join(' AND '):''}
   ORDER BY c.last_activity_at DESC,c.id DESC LIMIT $${limitIdx} OFFSET $${offsetIdx}`,vals);
@@ -120,7 +122,7 @@ async function messages(user,key,input,admin){
  if(input.after){if(!claims.ulid(input.after))throw fail('Curseur invalide.');condition=' AND m.id>$3';params.push(input.after);}
  else if(input.before){if(!claims.ulid(input.before))throw fail('Curseur invalide.');condition=' AND m.id<$3';params.push(input.before);}
  params.push(limit+1);
- let rows=await q(`SELECT m.id,m.author_role,m.body,m.system_event,m.created_at,
+ let rows=await q(`SELECT m.id,m.author_role,m.body,m.status,m.system_event,m.created_at,
   CASE WHEN m.author_role='system' THEN 'VoteNow' WHEN m.author_role='admin' THEN 'Équipe VoteNow' WHEN $2 THEN u.full_name ELSE 'Vous' END AS author,
   (SELECT coalesce(json_agg(json_build_object('reference',f.id,'name',f.name,'mime',f.mime) ORDER BY f.id),'[]'::json) FROM financial_claim_message_files x JOIN financial_claim_files f ON f.id=x.file_id WHERE x.message_id=m.id AND ($2::boolean OR NOT f.internal)) AS attachments
   FROM financial_claim_messages m LEFT JOIN users u ON u.id=m.actor_id WHERE m.claim_id=$1${condition} ORDER BY m.id ${input.after?'ASC':'DESC'} LIMIT $${params.length}`,params);
@@ -146,7 +148,7 @@ async function adminUpdate(user,key,input){
   const previous={status:c.status,priority:c.priority,assigned_admin:previousAdmin?.full_name||null,linked_operation:!!c.operation_id};
   let status=c.status,priority=c.priority,assignedId=c.assigned_admin,eventId=c.event_id,operationId=c.operation_id,operationReference=c.reference,linkedSummary=null,body;
   if(input.action==='take'){assignedId=user.id;body='Demande prise en charge par un administrateur / Conversation assigned to an administrator.';}
-  else if(input.action==='priority'){if(!Number.isInteger(input.priority)||input.priority<1||input.priority>3)throw fail('Priorité invalide.');priority=input.priority;body=`Priorité administrative modifiée (${input.priority}/3).`;}
+  else if(input.action==='priority'){if(!Number.isInteger(input.priority)||input.priority<1||input.priority>3)throw fail('Priorité invalide.');priority=input.priority;}
   else if(input.action==='link_operation'){
    if(c.operation_id||typeof input.operation_reference!=='string'||input.operation_reference.length>160)throw fail('Association d’opération indisponible.',409);
    if(c.reference&&await one(`SELECT p.provider_ref FROM payments p JOIN candidates ca ON ca.id=p.candidate_id JOIN events e ON e.id=ca.event_id
@@ -169,7 +171,8 @@ async function adminUpdate(user,key,input){
   const nextAdmin=assignedId?await one('SELECT full_name FROM users WHERE id=$1',[assignedId],tx):null;
   const next={status,priority,assigned_admin:nextAdmin?.full_name||null,linked_operation:!!operationId,...(linkedSummary?{operation:linkedSummary}:{})};
   await q('INSERT INTO conversation_admin_audit(conversation_id,actor_id,action,reason,previous,next) VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)',[key,user.id,input.action,reason,JSON.stringify(previous),JSON.stringify(next)],tx);
-  const event=await append(c,user,'system',body,null,tx,{status:input.action==='status'?status:null,event:input.action});return {reference:key,event_reference:event.id,status,priority,assigned_admin:nextAdmin?.full_name||null};
+  // La priorité est une information interne : elle figure dans l'audit, jamais dans le fil de l'utilisateur.
+  const event=input.action==='priority'?null:await append(c,user,'system',body,null,tx,{status:input.action==='status'?status:null,event:input.action});return {reference:key,event_reference:event?.id||null,status,priority,assigned_admin:nextAdmin?.full_name||null};
  });
 }
 async function detail(user,key,admin){await requireReady();const c=await scoped(user,key,admin);const [campaign,operation,assignment]=await Promise.all([

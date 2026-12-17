@@ -109,7 +109,7 @@ async function reply(user,key,input,admin){
  return db.transaction(async transaction=>{
   const claim=await scoped(user,key,admin,transaction,true);
   if(claim.status==='closed')throw fail('Cette réclamation est clôturée.',409);
-  const next=input.status||(!admin&&claim.status==='documents'?'working':null);
+  const next=input.status||(!admin&&['documents','resolved'].includes(claim.status)?'working':null);
   if(input.status&&(!admin||!statuses.includes(input.status)))throw fail('Statut invalide.');
   if(next==='closed'&&await one("SELECT id FROM financial_claim_refunds WHERE claim_id=$1 AND status IN ('reserved','uncertain','pending')",[key],transaction))
    throw fail('Rapprochez le remboursement avant de clôturer.',409);
@@ -131,7 +131,9 @@ function webmDuration(buffer){
  if(!hasAudio||hasVideo)return null;
  for(const child of ebmlElements(buffer,segment.start,segment.end)){
   if(child.id===0x1549A966){for(const item of ebmlElements(buffer,child.start,child.end)){if(item.id===0x2AD7B1)scale=readUnsigned(buffer,item.start,item.end);if(item.id===0x4489){const size=item.end-item.start;const number=size===4?buffer.readFloatBE(item.start):size===8?buffer.readDoubleBE(item.start):NaN;if(Number.isFinite(number))duration=number*scale/1e9;}}}
-  if(child.id===0x1F43B675){let clusterTime=0;const blocks=[];for(const item of ebmlElements(buffer,child.start,child.end)){if(item.id===0xE7)clusterTime=readUnsigned(buffer,item.start,item.end);if(item.id===0xA3)blocks.push(item);}
+  // Enregistrement en direct : un cluster sans taille englobe les suivants, traités à leur tour.
+  const clusters=child.id===0x1F43B675?[child]:[];
+  for(let cluster=clusters.pop();cluster;cluster=clusters.pop()){let clusterTime=0;const blocks=[];for(const item of ebmlElements(buffer,cluster.start,cluster.end)){if(item.id===0x1F43B675)clusters.push(item);if(item.id===0xE7)clusterTime=readUnsigned(buffer,item.start,item.end);if(item.id===0xA3)blocks.push(item);}
    for(const block of blocks){const track=vint(buffer,block.start);if(!track||block.start+track.length+3>block.end)continue;const pos=block.start+track.length,relative=buffer.readInt16BE(pos),seconds=(clusterTime+relative)*scale/1e9;if(Number.isFinite(seconds))maxBlock=Math.max(maxBlock,seconds);}
   }
  }
@@ -144,9 +146,21 @@ function oggOpusDuration(buffer){
 }
 function mp4AudioDuration(buffer){
  const boxes=(start,end)=>{const out=[];for(let offset=start;offset+8<=end;){let size=buffer.readUInt32BE(offset),header=8;if(size===1){if(offset+16>end)break;const wide=buffer.readBigUInt64BE(offset+8);if(wide>BigInt(Number.MAX_SAFE_INTEGER))break;size=Number(wide);header=16;}else if(size===0)size=end-offset;if(size<header||offset+size>end)break;out.push({type:buffer.toString('latin1',offset+4,offset+8),start:offset+header,end:offset+size});offset+=size;}return out;};
- const top=boxes(0,buffer.length),ftyp=top.find(x=>x.type==='ftyp'),moov=top.find(x=>x.type==='moov');if(!ftyp||!moov)return null;let audio=false,video=false;
- for(const track of boxes(moov.start,moov.end).filter(x=>x.type==='trak')){const mdia=boxes(track.start,track.end).find(x=>x.type==='mdia');if(!mdia)continue;const hdlr=boxes(mdia.start,mdia.end).find(x=>x.type==='hdlr');if(!hdlr||hdlr.start+12>hdlr.end)continue;const handler=buffer.toString('latin1',hdlr.start+8,hdlr.start+12);if(handler==='soun')audio=true;if(handler==='vide')video=true;}
- if(!audio||video)return null;const mvhd=boxes(moov.start,moov.end).find(x=>x.type==='mvhd');if(!mvhd)return null;const payload=mvhd.start;if(payload+20>mvhd.end)return null;const version=buffer[payload];let timescale,duration;if(version===0){timescale=buffer.readUInt32BE(payload+12);duration=buffer.readUInt32BE(payload+16);}else if(version===1&&payload+32<=mvhd.end){timescale=buffer.readUInt32BE(payload+20);duration=Number(buffer.readBigUInt64BE(payload+24));}else return null;return timescale>0?duration/timescale:null;
+ const top=boxes(0,buffer.length),ftyp=top.find(x=>x.type==='ftyp'),moov=top.find(x=>x.type==='moov');if(!ftyp||!moov)return null;let audio=false,video=false,trackScale=0;
+ const child=(box,type)=>box&&boxes(box.start,box.end).find(x=>x.type===type);
+ for(const track of boxes(moov.start,moov.end).filter(x=>x.type==='trak')){const mdia=boxes(track.start,track.end).find(x=>x.type==='mdia');if(!mdia)continue;const hdlr=boxes(mdia.start,mdia.end).find(x=>x.type==='hdlr');if(!hdlr||hdlr.start+12>hdlr.end)continue;const handler=buffer.toString('latin1',hdlr.start+8,hdlr.start+12);if(handler==='soun'){audio=true;const mdhd=child(mdia,'mdhd'),at=mdhd?mdhd.start+(buffer[mdhd.start]===1?20:12):0;if(mdhd&&at+4<=mdhd.end)trackScale=buffer.readUInt32BE(at);}if(handler==='vide')video=true;}
+ if(!audio||video)return null;const mvhd=boxes(moov.start,moov.end).find(x=>x.type==='mvhd');if(!mvhd)return null;const payload=mvhd.start;if(payload+20>mvhd.end)return null;const version=buffer[payload];let timescale,duration;if(version===0){timescale=buffer.readUInt32BE(payload+12);duration=buffer.readUInt32BE(payload+16);}else if(version===1&&payload+32<=mvhd.end){timescale=buffer.readUInt32BE(payload+20);duration=Number(buffer.readBigUInt64BE(payload+24));}else return null;if(duration>0||!trackScale)return timescale>0?duration/timescale:null;
+ // MP4 fragmenté (Safari, iPhone) : l'en-tête annonce 0, la durée réelle est la somme des fragments.
+ const trex=child(child(moov,'mvex'),'trex'),standard=trex&&trex.start+16<=trex.end?buffer.readUInt32BE(trex.start+12):0;let total=0;
+ for(const moof of top.filter(x=>x.type==='moof'))for(const traf of boxes(moof.start,moof.end).filter(x=>x.type==='traf')){
+  const parts=boxes(traf.start,traf.end),tfhd=parts.find(x=>x.type==='tfhd');let each=standard;
+  if(tfhd&&tfhd.start+8<=tfhd.end){const flags=buffer.readUInt32BE(tfhd.start)&0xffffff,at=tfhd.start+8+(flags&1?8:0)+(flags&2?4:0);if(flags&8&&at+4<=tfhd.end)each=buffer.readUInt32BE(at);}
+  for(const trun of parts.filter(x=>x.type==='trun')){if(trun.start+8>trun.end)continue;const flags=buffer.readUInt32BE(trun.start)&0xffffff,count=buffer.readUInt32BE(trun.start+4);
+   if(!(flags&0x100)){total+=count*each;continue;}
+   const step=4*[0x100,0x200,0x400,0x800].filter(bit=>flags&bit).length;let at=trun.start+8+(flags&1?4:0)+(flags&4?4:0);
+   for(let i=0;i<count&&at+4<=trun.end;i++,at+=step)total+=buffer.readUInt32BE(at);}
+ }
+ return total/trackScale;
 }
 function mime(buffer){
  if(buffer.subarray(0,5).toString()==='%PDF-')return 'application/pdf';
