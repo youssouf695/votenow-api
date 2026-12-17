@@ -223,11 +223,10 @@ async function notificationPreference(user,enabled){
  const row=await one('UPDATE partners SET email_notifications_enabled=$1,updated_at=clock_timestamp() WHERE user_id=$2 RETURNING email_notifications_enabled',[enabled,user.id]);
  if(!row)throw fail('Compte partenaire introuvable.',404);return row;
 }
-async function markNotificationRead(user,notificationId){
- if(!/^\d+$/.test(String(notificationId)))throw fail('Notification invalide.');
- const row=await one(`UPDATE partner_notifications n SET read_at=coalesce(read_at,clock_timestamp()) FROM partners p
-  WHERE n.id=$1 AND n.partner_id=p.id AND p.user_id=$2 RETURNING n.read_at`,[notificationId,user.id]);
- if(!row)throw fail('Notification introuvable.',404);return row;
+async function markNotificationsRead(user){
+ await read(`UPDATE partner_notifications n SET read_at=clock_timestamp() FROM partners p
+  WHERE n.partner_id=p.id AND p.user_id=$1 AND n.read_at IS NULL`,[user.id]);
+ return {unread:0};
 }
 async function settingsAdmin(){
  const [settings,templates,history]=await Promise.all([
@@ -304,5 +303,5 @@ async function adminSetStatus(partnerId,input,actor){
  });
 }
 async function adminHistory(partnerId){return read(`SELECT e.action,e.reason,e.created_at,u.full_name AS actor_name FROM partner_admin_events e JOIN users u ON u.id=e.actor_id WHERE e.partner_id=$1 ORDER BY e.created_at DESC`,[partnerId]);}
-module.exports={cleanCode,validateRegistrationCode,attachReferral,agreementPreview,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationRead,
+module.exports={cleanCode,validateRegistrationCode,attachReferral,agreementPreview,join,sign,agreementDetail,agreementPdf,dashboard,notificationPreference,markNotificationsRead,
  settingsAdmin,updateSettings,saveTemplate,archiveTemplate,adminPartners,adminPartner,adminAgreementPdf,adminSetStatus,adminHistory,schemaReady};

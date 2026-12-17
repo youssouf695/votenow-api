@@ -31,6 +31,7 @@ router.get('/outreach',[
  query('type').optional().isIn(['signup','first_campaign']),query('user_id').optional().isUUID(),query('event_id').optional().isUUID(),
  query('page').optional().isInt({min:1}),query('limit').optional().isInt({min:1,max:50})
 ],outreachAction(req=>userOutreach.list(req.user,req.query)));
+router.post('/outreach/read',outreachAction(req=>userOutreach.markAllRead(req.user)));
 router.post('/outreach/:notificationId/read',[param('notificationId').isLength({min:26,max:26})],outreachAction(req=>userOutreach.markRead(req.user,req.params.notificationId)));
 router.post('/outreach/:notificationId/contacted',[param('notificationId').isLength({min:26,max:26})],outreachAction(req=>userOutreach.confirmContact(req.user,req.params.notificationId)));
 router.get('/configurations/security',securityAction(()=>securityMonitoring.ready().then(async ready=>{if(!ready)throw Object.assign(new Error('Migration de surveillance non installée.'),{status:503});return require('../config/database').query('SELECT enabled,window_minutes,pin_failures,payment_failures,withdrawal_attempts,unauthorized_attempts,version,updated_at FROM security_monitoring_policy WHERE singleton',{type:require('../config/database').QueryTypes.SELECT}).then(rows=>rows[0]);})));

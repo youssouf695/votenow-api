@@ -112,20 +112,23 @@ async function list(user,filters={}){
   LEFT JOIN admin_outreach_reads r ON r.notification_id=n.id AND r.admin_user_id=:adminId
   WHERE s.singleton AND (:type IS NULL OR n.event_type=:type)
    AND (:userId IS NULL OR n.user_id=:userId) AND (:eventId IS NULL OR n.event_id=:eventId)
-  ORDER BY n.created_at DESC,n.id DESC LIMIT :limit OFFSET :offset`,
+  ORDER BY (r.read_at IS NOT NULL),n.created_at DESC,n.id DESC LIMIT :limit OFFSET :offset`,
  {adminId:user.id,type,userId:filters.user_id||null,eventId:filters.event_id||null,limit,offset:(page-1)*limit});
  const items=rows.map(row=>{
-  const phone=normalizeNumber(row.phone),eligible=row.whatsapp_allowed&&phone&&row.official_whatsapp;
+  const phone=normalizeNumber(row.phone),eligible=row.whatsapp_allowed&&phone;
   let whatsapp_url=null;
   if(eligible){const firstName=String(row.full_name||'').trim().split(/\s+/)[0]||'';
-   const message=renderMessage(row,row).replace(/\{\{\s*first_name\s*\}\}/g,firstName)
-    .replace(/\{\{\s*campaign_name\s*\}\}/g,row.campaign_title||'');
+   // Fonctions de remplacement : un « $ » dans un nom ou un titre reste du texte.
+   const message=renderMessage(row,row).replace(/\{\{\s*first_name\s*\}\}/g,()=>firstName)
+    .replace(/\{\{\s*campaign_name\s*\}\}/g,()=>row.campaign_title||'');
    whatsapp_url=buildWhatsAppLink(phone,message);
   }
   return {id:row.id,type:row.event_type,user_id:row.user_id,event_id:row.event_id,created_at:row.created_at,
    read:row.read,contact_confirmed_at:row.contact_confirmed_at,contacted_by:row.contacted_by,contacted_by_name:row.contacted_by_name,
    user:{full_name:row.full_name,phone:row.phone},campaign:row.event_id?{title:row.campaign_title,status:row.campaign_status}:null,
-   contact:{allowed:row.whatsapp_allowed,eligible:Boolean(eligible),reason:!row.whatsapp_allowed?'opt_out':!phone?'invalid_phone':!row.official_whatsapp?'official_number_unconfigured':null,
+   contact:{allowed:row.whatsapp_allowed,eligible:Boolean(eligible),reason:!row.whatsapp_allowed?'opt_out':!phone?'invalid_phone':null,
+    // Simple rappel du numéro d'envoi : facultatif, il ne conditionne pas l'action.
+    official_whatsapp:row.official_whatsapp||null,
     language:row.contact_language,whatsapp_url}};
  });
  return {items,page,limit};
@@ -154,6 +157,13 @@ async function markRead(user,id){
  return {id,read_at:rows[0].read_at};
 }
 
+async function markAllRead(user){
+ if(!await ready())throw fail('Les notifications d’accompagnement seront disponibles après la migration.',503);
+ await sql(`INSERT INTO admin_outreach_reads(notification_id,admin_user_id)
+  SELECT id,:adminId FROM admin_outreach_notifications ON CONFLICT(notification_id,admin_user_id) DO NOTHING`,{adminId:user.id});
+ return counters(user);
+}
+
 async function confirmContact(user,id){
  if(!await ready())throw fail('Le suivi des contacts sera disponible après la migration.',503);
  if(!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(String(id)))throw fail('Notification introuvable.',404);
@@ -161,22 +171,21 @@ async function confirmContact(user,id){
   contacted_by=coalesce(n.contacted_by,:adminId)
   WHERE n.id=:id AND n.contact_confirmed_at IS NULL
   AND EXISTS(SELECT 1 FROM users u JOIN user_contact_preferences p ON p.user_id=u.id
-   JOIN admin_outreach_settings s ON s.singleton WHERE u.id=n.user_id AND p.whatsapp_allowed
-    AND s.official_whatsapp<>'' AND length(regexp_replace(coalesce(u.phone,''),'[^0-9]','','g')) BETWEEN 8 AND 15
+   WHERE u.id=n.user_id AND p.whatsapp_allowed AND length(regexp_replace(coalesce(u.phone,''),'[^0-9]','','g')) BETWEEN 8 AND 15
     AND regexp_replace(coalesce(u.phone,''),'[^0-9]','','g') !~ '^0')
   RETURNING n.contact_confirmed_at,n.contacted_by`,{id,adminId:user.id});
  if(rows[0])return {contact_confirmed_at:rows[0].contact_confirmed_at,contacted_by:rows[0].contacted_by};
  const existing=await sql(`SELECT n.contact_confirmed_at,n.contacted_by,
-  coalesce(p.whatsapp_allowed,false) allowed,s.official_whatsapp,u.phone
+  coalesce(p.whatsapp_allowed,false) allowed,u.phone
   FROM admin_outreach_notifications n JOIN users u ON u.id=n.user_id
-  LEFT JOIN user_contact_preferences p ON p.user_id=u.id CROSS JOIN admin_outreach_settings s
-  WHERE s.singleton AND n.id=:id`,{id});
+  LEFT JOIN user_contact_preferences p ON p.user_id=u.id
+  WHERE n.id=:id`,{id});
  if(!existing[0])throw fail('Notification introuvable.',404);
  if(existing[0].contact_confirmed_at)return {contact_confirmed_at:existing[0].contact_confirmed_at,contacted_by:existing[0].contacted_by};
  if(!existing[0].allowed)throw fail('Cet utilisateur n’a pas autorisé le contact WhatsApp.',409);
- if(!existing[0].official_whatsapp||!normalizeNumber(existing[0].phone))throw fail('Le numéro officiel ou le numéro du destinataire est invalide.',409);
+ if(!normalizeNumber(existing[0].phone))throw fail('Le numéro du destinataire est absent ou invalide.',409);
  throw fail('Le contact n’a pas pu être confirmé.',409);
 }
 
 module.exports={ready,normalizeNumber,buildWhatsAppLink,renderMessage,saveRegistrationPreference,recordSignup,recordFirstCampaign,getPreference,updatePreference,
- adminSettings,updateAdminSettings,list,counters,markRead,confirmContact};
+ adminSettings,updateAdminSettings,list,counters,markRead,markAllRead,confirmContact};

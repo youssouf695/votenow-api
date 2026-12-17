@@ -137,7 +137,9 @@ exports.confirmManualSettlement=async(req,res)=>{try{
  });
  if(result.settled){
   const row=await Withdrawal.findByPk(snapshot.withdrawal_id),organizer=await User.findByPk(row.organizer_id);
-  if(organizer?.email)await require('../services/email').sendTransactionalEmail(organizer.email,{subject:'VoteNow — retrait réglé',
+  // Un partenaire est déjà prévenu par sa propre file d'e-mails, selon sa préférence.
+  const [partner]=await read("SELECT to_jsonb(w)->>'partner_id' AS id FROM withdrawals w WHERE w.id=$1",[snapshot.withdrawal_id]);
+  if(organizer?.email&&!partner?.id)await require('../services/email').sendTransactionalEmail(organizer.email,{subject:'VoteNow — retrait réglé',
    textContent:`Votre retrait de ${Number(result.withdrawal.amount_fcfa).toLocaleString('fr-FR')} FCFA a été réglé manuellement hors intégration de paiement. Référence : ${snapshot.external_reference}.`},organizer.full_name)
     .catch(()=>console.warn('[withdrawal.manual-notice]',{withdrawalId:snapshot.withdrawal_id,code:'EMAIL_UNAVAILABLE'}));
  }

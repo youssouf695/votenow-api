@@ -4,6 +4,7 @@ const env=require('../config/env');
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const write=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,logging:false});
 const one=async(...args)=>(await read(...args))[0];
+const withdrawalStatuses={pending:['en attente','pending'],processing:['en cours de versement','being paid out'],done:['versé','paid'],rejected:['refusé','declined'],cancelled:['annulé','cancelled']};
 let running=false;
 
 async function ready(){
@@ -34,9 +35,9 @@ async function build(row){
   subject='VoteNow Partners — commissions disponibles / commission available';
   textContent=`Bonjour ${target.full_name||''},\n\nVotre solde partenaire disponible est de ${amount(balance.available)}. Les notifications de commission sont regroupées au plus une fois par jour.\nYour available partner balance is ${amount(balance.available)}. Commission notices are coalesced to at most one per day.\n\n${env.clientUrl.replace(/\/$/,'')}/dashboard/partners`;
  }else if(row.kind==='withdrawal_status'){
-  const status=String(payload.status||'').replace(/[_-]+/g,' '),publicId=payload.withdrawal_id||'';
+  const [statusFr,statusEn]=withdrawalStatuses[payload.status]||['mis à jour','updated'],publicId=payload.withdrawal_id||'';
   subject='VoteNow Partners — évolution du retrait / withdrawal update';
-  textContent=`Bonjour ${target.full_name||''},\n\nVotre demande de retrait ${publicId} a changé de statut : ${status}. Montant demandé : ${amount(payload.amount_fcfa)}.\nYour withdrawal request ${publicId} changed status: ${status}. Requested amount: ${amount(payload.amount_fcfa)}.\n\n${env.clientUrl.replace(/\/$/,'')}/dashboard/partners`;
+  textContent=`Bonjour ${target.full_name||''},\n\nVotre demande de retrait ${publicId} a changé de statut : ${statusFr}. Montant demandé : ${amount(payload.amount_fcfa)}.\nYour withdrawal request ${publicId} changed status: ${statusEn}. Requested amount: ${amount(payload.amount_fcfa)}.\n\n${env.clientUrl.replace(/\/$/,'')}/dashboard/partners`;
  }else return {skip:true};
  return {to:target.email,name:target.full_name,subject,textContent};
 }

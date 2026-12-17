@@ -13,6 +13,7 @@ const run=action=>async(req,res)=>{res.set('Cache-Control','no-store, private');
 router.use(auth);
 router.get('/me',run(req=>service.dashboard(req.user)));
 router.patch('/me/notifications',[body('email_notifications_enabled').isBoolean(),rateLimit({scope:'partner-notification-preference',limit:10,seconds:3600,identify:req=>req.user.id})],run(req=>service.notificationPreference(req.user,req.body?.email_notifications_enabled)));
+router.post('/me/notifications/read',run(req=>service.markNotificationsRead(req.user)));
 router.get('/finance',run(req=>partnerFinance.overview(req.user)));
 router.get('/beneficiaries',beneficiary.list);
 router.post('/beneficiaries',rateLimit({scope:'partner-beneficiary-send',limit:5,seconds:3600,identify:req=>req.user.id}),beneficiary.create);
