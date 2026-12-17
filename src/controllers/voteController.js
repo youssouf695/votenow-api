@@ -136,7 +136,8 @@ exports.checkVoter = async (req, res) => {
       event_id:       eventId,
       phone,
       has_voted:      votes.length > 0,
-      ...(req.resultsHidden ? {} : { votes_count: votes.length, total_quantity: totalQuantity }),
+      votes_count:    votes.length,
+      total_quantity: totalQuantity,
       first_vote:     votes.length > 0 ? votes[0].created_at : null
     });
 

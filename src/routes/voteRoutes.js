@@ -25,11 +25,6 @@ router.get('/recent/:eventId', [
   query('limit').optional().isInt({ min: 1, max: 50 })
 ], publishedCampaign, publishedCampaign.visibleResults, voteController.getRecentVotes);
 
-router.get('/check/:eventId/:phone', [
-  param('eventId').isUUID().withMessage('ID événement invalide'),
-  param('phone').isMobilePhone('any').withMessage('Numéro invalide')
-], publishedCampaign, voteController.checkVoter);
-
 // ✅ Route publique stats — DOIT être avant /:voteId
 router.get('/public/stats/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide')
@@ -47,6 +42,12 @@ router.get('/admin/all', [
 
 
 // ==================== ROUTES PROTÉGÉES (ORGANISATEURS) ====================
+
+// Révèle si un numéro a voté : jamais accessible publiquement.
+router.get('/check/:eventId/:phone', [
+  param('eventId').isUUID().withMessage('ID événement invalide'),
+  param('phone').isMobilePhone('any').withMessage('Numéro invalide')
+], auth, authorize('organizer', 'admin'), publishedCampaign.owned, voteController.checkVoter);
 
 router.get('/stats/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide')

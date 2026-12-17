@@ -1,29 +1,30 @@
 const sequelize=require('../config/database');
 
-// KPay annule une demande abandonnée après 30 minutes ; CamPay peut la laisser « en attente » sans limite.
-// Au-delà de ce délai, une ancienne demande ne bloque donc plus le votant.
-const GUARD_MINUTES=35;
-
 // Autre demande susceptible d'être débitée pour le même numéro et le même candidat.
-// CREATED : envoi imminent, sauf si un blocage avant envoi est déjà constaté (error_code).
+// Une demande envoyée bloque tant que son résultat est inconnu : son ancienneté ne prouve jamais son échec.
+// CREATED (jamais envoyée) : envoi imminent, sauf si un blocage avant envoi est déjà constaté (error_code).
 async function findPending({event_id,candidate_id,phone,environment,request_id},transaction){
  const [row]=await sequelize.query(`SELECT o.id FROM payments p JOIN kpay_operations o ON o.domain_id=p.id AND o.kind='DEPOSIT'
   WHERE p.event_id=:event_id AND p.candidate_id=:candidate_id AND p.voter_phone=:phone AND p.status='pending'
    AND o.environment=:environment AND o.request_key<>:request_id
-   AND CASE WHEN o.status='CREATED'
-    THEN o.updated_at>now()-CASE WHEN o.error_code IS NULL THEN interval '2 minutes' ELSE interval '5 seconds' END
-    ELSE coalesce(o.started_at,o.created_at)>now()-make_interval(mins=>${GUARD_MINUTES}) END
-  ORDER BY o.created_at DESC LIMIT 1`,
+   AND (o.status<>'CREATED'
+    OR o.updated_at>now()-CASE WHEN o.error_code IS NULL THEN interval '2 minutes' ELSE interval '5 seconds' END)
+  ORDER BY o.created_at DESC,o.id LIMIT 1`,
   {replacements:{event_id,candidate_id,phone,environment,request_id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
  return row||null;
 }
-const pendingError=()=>Object.assign(new Error('Une demande est déjà en cours pour ce numéro et ce candidat. Validez-la sur votre téléphone ou vérifiez son statut avant de réessayer.'),{status:409,code:'PAYMENT_PENDING'});
+const pendingError=()=>Object.assign(new Error('Une demande précédente n’est pas encore confirmée pour ce numéro et ce candidat. Validez-la sur votre téléphone, ou payez avec un autre numéro.'),{status:409,code:'PAYMENT_PENDING'});
 
-// Première vérification : interroge le fournisseur, dont un échec confirmé libère la nouvelle tentative.
+// Première vérification : interroge le fournisseur pour chaque demande en cours ;
+// seul un résultat final confirmé libère la nouvelle tentative.
 async function refreshPending(scope){
- const pending=await findPending(scope);if(!pending)return;
- await require('./kpayOperations').reconcileDeposit(pending.id);
- if(await findPending(scope))throw pendingError();
+ let pending=await findPending(scope);
+ while(pending){
+  const checkedId=pending.id;
+  await require('./kpayOperations').reconcileDeposit(checkedId);
+  pending=await findPending(scope);
+  if(pending?.id===checkedId)throw pendingError();
+ }
 }
 // Contrôle final sous verrou : sérialise onglets, appareils et instances de l'API.
 async function assertNoPending(scope,transaction){
@@ -39,4 +40,4 @@ async function claimUnsent(operationId,scope){
    {replacements:{id:operationId},transaction,logging:false});
  });
 }
-module.exports={GUARD_MINUTES,refreshPending,assertNoPending,claimUnsent};
+module.exports={refreshPending,assertNoPending,claimUnsent};

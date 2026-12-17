@@ -29,6 +29,12 @@ test('résultats détaillés : propriétaire et administrateur seulement',async(
   assert.equal(passed,allowed);assert.equal(status,allowed?200:403);
  }}finally{models.Event.findOne=original}
 });
+test('consultation par numéro : authentification, rôle puis propriété exigés',()=>{
+ const layer=require('../src/routes/voteRoutes').stack.find(l=>l.route?.path==='/check/:eventId/:phone');
+ const names=layer.route.stack.map(l=>l.handle),{auth}=require('../src/middleware/auth');
+ assert.ok(names.indexOf(auth)>=0&&names.indexOf(auth)<names.indexOf(published.owned));
+ assert.equal(names.indexOf(published.owned),names.length-2);
+});
 // Table temporaire propre à la connexion : aucune donnée de la base n'est lue ni modifiée.
 test('classement exact au-delà de 100 candidats, quelle que soit la limite',{skip:!process.env.PUBLIC_RESULTS_PG},async()=>{
  const query=sequelize.query.bind(sequelize),id='11111111-1111-4111-8111-111111111111';
