@@ -189,7 +189,6 @@ exports.initiatePayment = async (req, res) => {
             throw Object.assign(failure(message,409),{code});
         }
         const pendingScope={event_id,candidate_id,phone,request_id,environment};
-        await pendingVotePayment.refreshPending(pendingScope);
         const selection={event_id,candidate_id,votes_count:quantity,nominal_budget_fcfa:req.body.nominal_budget_fcfa};
         const initial=await votePrice(selection,undefined,MAX_MOBILE_VOTES);
         const commercial=commercialPolicy(initial.event,'mobile_money');
@@ -208,6 +207,8 @@ exports.initiatePayment = async (req, res) => {
             return {quote,policy};
         };
         verifyQuote(initial,tariff);
+        // Après le devis : un montant fantaisiste ne doit pas révéler si ce numéro a un paiement en cours.
+        await pendingVotePayment.refreshPending(pendingScope);
         const paymentId=randomUUID();
         const externalId=provider.snapshot.provider_selection?.provider_code==='campay'?randomUUID():`vn-v-${paymentId}`;
         try {
