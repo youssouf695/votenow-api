@@ -5,6 +5,7 @@ const { validationResult } = require('express-validator');
 const { Op } = require('sequelize');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 const commissionService = require('../services/campaignCommission');
+const publicResults = require('../services/publicResults');
 
 
 // ==================== UTILITAIRE ====================
@@ -129,7 +130,7 @@ exports.getPublicEventById = async (req, res) => {
       event.candidates.sort((a, b) => b.vote_count - a.vote_count);
     }
 
-    res.json({ event });
+    res.json({ event: publicResults.publicEvent(event) });
   } catch (error) {
     console.error('Erreur getPublicEventById:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Opération de campagne indisponible' });
@@ -241,7 +242,7 @@ exports.getPublicEventBySlug = async (req, res) => {
       return res.status(404).json({ error: 'Événement non trouvé' });
     }
 
-    res.json({ event });
+    res.json({ event: publicResults.publicEvent(event) });
   } catch (error) {
     console.error('❌ [PUBLIC] Erreur:', error);
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Opération de campagne indisponible' });
@@ -520,7 +521,7 @@ exports.getPublicEvents = async (req, res) => {
       order: [['created_at', 'DESC']], limit, offset: (page - 1) * limit,
     });
     res.json({
-      events: events.rows.map(row => { const data = row.toJSON(); return { ...data, display_status: publicStatus(data) }; }),
+      events: events.rows.map(row => { const data = publicResults.publicEvent(row); return { ...data, display_status: publicStatus(data) }; }),
       total: events.count, page, totalPages: Math.ceil(events.count / limit),
     });
   } catch (error) {
@@ -535,31 +536,21 @@ exports.getEventRanking = async (req, res) => {
 
     const event = await Event.findOne({
       where: { slug,status:{[Op.in]:['active','closed']},archived_at:null },
-      attributes: ['id', 'title', 'show_results', 'status']
+      attributes: ['id', 'title', 'show_results', 'site_config']
     });
 
     if (!event) {
       return res.status(404).json({ error: 'Événement non trouvé' });
     }
 
-    // Respecter la config show_results de l'organisateur
-    if (!event.show_results && event.status !== 'closed') {
-      return res.status(403).json({ error: 'Classement masqué par l\'organisateur' });
-    }
+    if (publicResults.resultsHidden(event)) return publicResults.hiddenResponse(res);
 
-    const ranking = await Candidate.findAll({
-      where: { event_id: event.id, is_active: true },
-      attributes: ['id', 'name', 'number', 'photo_url', 'vote_count'],
-      order: [['vote_count', 'DESC']],
-      limit: 100
-    });
-
-    const totalVotes = ranking.reduce((sum, c) => sum + c.vote_count, 0);
+    const { ranking, total } = await publicResults.ranking(event.id, { limit: 100 });
 
     res.json({
-      event:       { id: event.id, title: event.title },
-      ranking:     ranking.map((c, i) => ({ ...c.toJSON(), rank: i + 1 })),
-      total_votes: totalVotes
+      event: { id: event.id, title: event.title },
+      ranking,
+      total_votes: total
     });
 
   } catch (error) {

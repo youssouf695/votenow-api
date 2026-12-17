@@ -12,17 +12,18 @@ const publishedCampaign=require('../middleware/publishedCampaign');
 
 router.get('/live/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide')
-], publishedCampaign, voteController.getLiveVotes);
+], publishedCampaign, publishedCampaign.visibleResults, voteController.getLiveVotes);
 
 router.get('/ranking/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide'),
-  query('limit').optional().isInt({ min: 1, max: 100 })
-], publishedCampaign, voteController.getRanking);
+  query('limit').optional().isInt({ min: 1, max: 100 }),
+  query('compact').optional().isIn(['1'])
+], publishedCampaign, publishedCampaign.visibleResults, voteController.getRanking);
 
 router.get('/recent/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide'),
   query('limit').optional().isInt({ min: 1, max: 50 })
-], publishedCampaign, voteController.getRecentVotes);
+], publishedCampaign, publishedCampaign.visibleResults, voteController.getRecentVotes);
 
 router.get('/check/:eventId/:phone', [
   param('eventId').isUUID().withMessage('ID événement invalide'),
@@ -32,7 +33,7 @@ router.get('/check/:eventId/:phone', [
 // ✅ Route publique stats — DOIT être avant /:voteId
 router.get('/public/stats/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide')
-], publishedCampaign, voteController.getPublicEventStats);
+], publishedCampaign, publishedCampaign.visibleResults, voteController.getPublicEventStats);
 
 // ✅ Route admin/all — DOIT être avant /:voteId
 router.get('/admin/all', [
@@ -60,16 +61,16 @@ router.get('/timeline/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide'),
   query('interval').optional().isIn(['hour', 'day', 'week']),
   query('days').optional().isInt({ min: 1, max: 90 })
-], auth, authorize('organizer', 'admin'), voteController.getVoteTimeline);
+], auth, authorize('organizer', 'admin'), publishedCampaign.owned, voteController.getVoteTimeline);
 
 router.get('/by-candidate/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide')
-], auth, authorize('organizer', 'admin'), voteController.getVotesByCandidate);
+], auth, authorize('organizer', 'admin'), publishedCampaign.owned, voteController.getVotesByCandidate);
 
 router.get('/hourly/:eventId', [
   param('eventId').isUUID().withMessage('ID événement invalide'),
   query('days').optional().isInt({ min: 1, max: 30 })
-], auth, authorize('organizer', 'admin'), voteController.getHourlyStats);
+], auth, authorize('organizer', 'admin'), publishedCampaign.owned, voteController.getHourlyStats);
 
 
 // ==================== ROUTES ADMIN — avec :param en DERNIER ====================

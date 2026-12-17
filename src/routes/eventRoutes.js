@@ -89,6 +89,7 @@ router.post('/:id/publish',
 // --- Gestion des candidats ---
 router.get('/:eventId/candidates',
   authorize('organizer', 'admin'),
+  require('../middleware/publishedCampaign').owned,
   eventController.getCandidates
 );
 

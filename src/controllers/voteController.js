@@ -2,6 +2,7 @@ const { Vote, Candidate, Event, Payment, User } = require('../models');
 const sequelize = require('../config/database'); // ✅ import direct
 const { Op } = require('sequelize');
 const { Parser } = require('json2csv');
+const publicResults = require('../services/publicResults');
 
 
 // ==================== ROUTES PUBLIQUES ====================
@@ -19,13 +20,8 @@ exports.getLiveVotes = async (req, res) => {
       return res.status(404).json({ error: 'Événement non trouvé' });
     }
 
-    const [ranking, recentVotes, totalVotes] = await Promise.all([
-      Candidate.findAll({
-        where: { event_id: eventId, is_active: true },
-        attributes: ['id', 'name', 'number', 'photo_url', 'vote_count'],
-        order: [['vote_count', 'DESC']],
-        limit: 10
-      }),
+    const [{ ranking }, recentVotes, totalVotes] = await Promise.all([
+      publicResults.ranking(eventId, { limit: 10 }),
       Vote.findAll({
         where: { event_id: eventId },
         include: [{
@@ -61,27 +57,19 @@ exports.getLiveVotes = async (req, res) => {
 };
 
 
-// Classement seul
+// Classement seul : complet sans paramètre limit ; compact=1 ne renvoie que id, votes et rang.
 exports.getRanking = async (req, res) => {
   try {
     const { eventId } = req.params;
-    const { limit = 10 } = req.query;
+    const requested = Number.parseInt(req.query.limit, 10);
+    const limit = requested > 0 ? requested : null;
 
-    const [ranking, totalVotes] = await Promise.all([
-      Candidate.findAll({
-        where: { event_id: eventId, is_active: true },
-        attributes: ['id', 'name', 'number', 'photo_url', 'vote_count'],
-        order: [['vote_count', 'DESC']],
-        limit: parseInt(limit)
-      }),
+    const [{ ranking }, totalVotes] = await Promise.all([
+      publicResults.ranking(eventId, { limit, compact: req.query.compact === '1' }),
       Vote.sum('quantity', { where: { event_id: eventId } })
     ]);
 
-    res.json({
-      event_id:    eventId,
-      total_votes: totalVotes || 0,
-      ranking:     ranking.map((c, i) => ({ ...c.toJSON(), rank: i + 1 }))
-    });
+    res.json({ event_id: eventId, total_votes: totalVotes || 0, ranking });
 
   } catch (error) {
     console.error('Erreur getRanking:', error.message);
@@ -148,8 +136,7 @@ exports.checkVoter = async (req, res) => {
       event_id:       eventId,
       phone,
       has_voted:      votes.length > 0,
-      votes_count:    votes.length,
-      total_quantity: totalQuantity,
+      ...(req.resultsHidden ? {} : { votes_count: votes.length, total_quantity: totalQuantity }),
       first_vote:     votes.length > 0 ? votes[0].created_at : null
     });
 
