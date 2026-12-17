@@ -64,12 +64,16 @@ async function source(id,user,transaction){
  if(event.status!=='draft'||event.archived_at)throw fail('Cette campagne n’est pas en cours de création. Ouvrez sa fiche de gestion.',409);
  const categories=await CampaignCategory.findAll({where:{event_id:id},order:[['id','ASC']],transaction});
  const candidates=await Candidate.findAll({where:{event_id:id},order:[['id','ASC']],transaction});
- const hash=crypto.createHash('sha256').update(JSON.stringify([event.toJSON(),categories.map(r=>r.toJSON()),candidates.map(r=>r.toJSON())])).digest('hex');
- return {event,categories,candidates,hash};
+ const digest=value=>crypto.createHash('sha256').update(JSON.stringify([value,categories.map(r=>r.toJSON()),candidates.map(r=>r.toJSON())])).digest('hex');
+ // Les conditions tarifaires sont fixées par VoteNow : leur changement ne périme pas les saisies de l'organisateur.
+ const content=Object.fromEntries(Object.entries(event.toJSON()).filter(([key])=>!/^(commission_|commercial_supplement_|updated_at$|updatedAt$)/.test(key)));
+ // previousHash : empreinte des parcours enregistrés avant cette règle.
+ return {event,categories,candidates,hash:digest(content),previousHash:digest(event.toJSON())};
 }
+const changed=(row,s)=>![s.hash,s.previousHash].includes(row.source_hash);
 function initial(s){const e=s.event.toJSON();return normalize({basics:{...e,starts_at:e.starts_at?.toISOString?.()||e.starts_at||'',ends_at:e.ends_at?.toISOString?.()||e.ends_at||''},categories:s.categories.map(g=>g.toJSON()),candidates:s.candidates.map(c=>c.toJSON()),presentation:e.site_config,content:{header_text:e.site_config?.header_text||'',footer_text:e.site_config?.footer_text||'',partners:e.partners||[]}})}
 const selectSetup=(id,transaction,lock=false)=>query(`SELECT * FROM campaign_setups WHERE event_id=:id${lock?' FOR UPDATE':''}`,{id},transaction).then(r=>r[0]);
-async function snapshot(s,row){return {event:{id:s.event.id,title:s.event.title,slug:s.event.slug,status:s.event.status,commission_rate:s.event.commission_rate,site_config:s.event.site_config,site_version:s.event.site_version,max_candidates:s.event.max_candidates},setup:{step:row.step,completed:row.completed,revision:row.revision,saved_at:row.updated_at,source_changed:row.source_hash!==s.hash},data:row.data}}
+async function snapshot(s,row){return {event:{id:s.event.id,title:s.event.title,slug:s.event.slug,status:s.event.status,commission_rate:s.event.commission_rate,site_config:s.event.site_config,site_version:s.event.site_version,max_candidates:s.event.max_candidates},setup:{step:row.step,completed:row.completed,revision:row.revision,saved_at:row.updated_at,source_changed:changed(row,s)},data:row.data}}
 async function get(user,id){if(!uuid(id))throw fail('Campagne invalide');return db.transaction(async transaction=>{
  const s=await source(id,user,transaction);let row=await selectSetup(id,transaction,true);
  if(row?.published_at)throw fail('Cette campagne a déjà été publiée. Utilisez sa fiche de gestion.',409);
@@ -100,12 +104,12 @@ async function save(user,id,input){
  return db.transaction(async transaction=>{
   const s=await source(id,user,transaction),row=await selectSetup(id,transaction,true);checkRevision(row,input);
   if(data.basics.vote_price_fcfa!==null)campaignVotePrice(data.basics.vote_price_fcfa,s.event.vote_price_fcfa);
-  if(row.source_hash!==s.hash)throw fail('La campagne a changé en dehors de l’assistant. Rechargez ses données avant de poursuivre.',409);
+  if(changed(row,s))throw fail('La campagne a changé en dehors de l’assistant. Rechargez ses données avant de poursuivre.',409);
   const {step,target_step:target}=input;
   if(step!==row.step||!Number.isInteger(target)||target<1||target>5||target>step+1)throw fail('Transition d’étape invalide');
   let completed=Math.min(row.completed,step-1);
   if(target>step){validateThrough(data,step,s.event.max_candidates,Date.now(),s.event.vote_price_fcfa);completed=step}
-  const [updated]=await query('UPDATE campaign_setups SET data=CAST(:data AS jsonb),step=:target,completed=:completed,revision=revision+1,updated_at=now() WHERE event_id=:id RETURNING *',{id,data:JSON.stringify(data),target,completed},transaction);
+  const [updated]=await query('UPDATE campaign_setups SET data=CAST(:data AS jsonb),step=:target,completed=:completed,source_hash=:hash,revision=revision+1,updated_at=now() WHERE event_id=:id RETURNING *',{id,data:JSON.stringify(data),target,completed,hash:s.hash},transaction);
   return snapshot(s,updated);
  });
 }
@@ -116,7 +120,7 @@ async function publish(user,id,input){if(!uuid(id))throw fail('Campagne invalide
  const already=await selectSetup(id,transaction,true);
  if(already?.published_at)return {event:existing.toJSON(),message:'Campagne déjà publiée.'};
  const s=await source(id,user,transaction),row=already;checkRevision(row,input);
- if(row.source_hash!==s.hash)throw fail('La campagne a changé en dehors de l’assistant. Rechargez ses données avant de publier.',409);
+ if(changed(row,s))throw fail('La campagne a changé en dehors de l’assistant. Rechargez ses données avant de publier.',409);
  if(row.step!==5||row.completed<4)throw fail('Terminez les quatre premières étapes avant de publier.',409);
  const data=normalize(row.data);validateThrough(data,4,s.event.max_candidates,Date.now(),s.event.vote_price_fcfa);
  for(const group of data.categories){const found=await CampaignCategory.findByPk(group.id,{transaction});if(found&&found.event_id!==id)throw fail('Identifiant de catégorie indisponible');}

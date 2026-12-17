@@ -2,6 +2,11 @@ const db = require('../config/database');
 const {monotonicFactory} = require('ulid');
 const {createHash} = require('node:crypto');
 const contractPdf=require('./contractPdf');
+const {readFileSync}=require('node:fs');
+const path=require('node:path');
+// Transcription de references/contrats/VoteNow_Modele_Contrat.pdf, proposée à l'administrateur et jamais activée seule.
+const reference={title:'Contrat de collaboration et de prestation de services',
+  body:readFileSync(path.join(__dirname,'../templates/organizerContractStandard.fr.md'),'utf8').trim()};
 const id = monotonicFactory();
 const read = (sql,bind=[],transaction) => db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one = async (...args) => (await read(...args))[0];
@@ -21,9 +26,9 @@ const string = (value,max) => {
   if(typeof value!=='string'||!value.trim()||value.length>max||value.includes('\0')) throw fail('Vérifiez le titre et le contenu.');
   return value.trim();
 };
-const platformFields = ['votenow_name','votenow_address','votenow_registration','votenow_email'];
+const platformFields = ['votenow_name','votenow_address','votenow_registration','votenow_email','votenow_representative','votenow_governing_law'];
 const customFields = ['financial_terms','party_obligations','withdrawal_terms','contract_start','contract_end','contract_duration'];
-const contextFields = ['organizer_name','organizer_email','organizer_phone','campaign_title','campaign_start','campaign_end','commission_rate','contract_reference','contract_version'];
+const contextFields = ['organizer_name','organizer_email','organizer_phone','campaign_title','campaign_start','campaign_end','commission_rate','organizer_share','contract_reference','contract_version'];
 const partnerFields=['partner_name','partner_email','referral_code','agreement_reference','agreement_version','effective_date','eligible_share_percent','eligibility_scope','eligible_campaigns','eligibility_duration','agreement_duration_sentence'];
 const signatureConsents=['read_full_contract','authority','financial_terms','electronic_signature'];
 function variables(value={},keys) {
@@ -46,6 +51,7 @@ function render(body,values,allowedFields=fields) {
     return value;
   });
 }
+const placeholders=body=>[...body.matchAll(/\{\{([^{}]+)\}\}/g)].map(match=>match[1].trim());
 const snapshotDigest = (title,body) => createHash('sha256').update(JSON.stringify([title,body])).digest('hex');
 async function settings(transaction,schema) {
   const current=schema||await schemaColumns(transaction);
@@ -61,6 +67,12 @@ async function settingsUpdate(input) {
     const schema=await schemaColumns(transaction);
     await one('SELECT singleton FROM organizer_contract_settings WHERE singleton FOR UPDATE',[],transaction);
     if(template&&!await one('SELECT id FROM organizer_contract_templates WHERE id=$1 AND archived_at IS NULL',[template],transaction)) throw fail('Modèle indisponible.',409);
+    if(template){
+      const {body}=await one('SELECT body FROM organizer_contract_templates WHERE id=$1',[template],transaction);
+      const values={...variables(input.platform,platformFields),...variables(input.default_variables,customFields)};
+      const missing=[...new Set(placeholders(body))].filter(key=>!contextFields.includes(key)&&!values[key]);
+      if(missing.length) throw fail('Renseignez ces valeurs utilisées par le modèle : '+missing.map(key=>'{{'+key+'}}').join(', ')+'.');
+    }
     if(has(schema,'organizer_contract_settings','default_variables')) return one('UPDATE organizer_contract_settings SET required=$1,default_template=$2,platform=$3::jsonb,default_variables=$4::jsonb WHERE singleton RETURNING required,default_template,platform,default_variables',
       [input.required,template,JSON.stringify(variables(input.platform,platformFields)),JSON.stringify(variables(input.default_variables,customFields))],transaction);
     const row=await one('UPDATE organizer_contract_settings SET required=$1,default_template=$2,platform=$3::jsonb WHERE singleton RETURNING required,default_template,platform',
@@ -70,6 +82,8 @@ async function settingsUpdate(input) {
 }
 async function templateSave(input,key) {
   const title=string(input.title,180),body=string(input.body,100000);
+  const unknown=placeholders(body).filter(key=>!fields.includes(key));
+  if(unknown.length) throw fail('Variable inconnue : {{'+unknown[0]+'}}.');
   const row=key?await one('UPDATE organizer_contract_templates SET title=$2,body=$3 WHERE id=$1 AND archived_at IS NULL RETURNING *',[ref(key),title,body]):
     await one('INSERT INTO organizer_contract_templates(id,title,body) VALUES($1,$2,$3) RETURNING *',[id(),title,body]);
   if(!row) throw fail('Modèle indisponible.',404);
@@ -84,11 +98,13 @@ async function templateArchive(key) {
     return row;
   });
 }
+// Pendant la création, les informations à jour se trouvent dans le parcours non publié.
+const campaignTitle=`coalesce((SELECT nullif(s.data#>>'{basics,title}','') FROM campaign_setups s WHERE s.event_id=e.id AND s.published_at IS NULL),e.title)`;
 const pageOf = value => Math.max(1,Math.min(10000,parseInt(value,10)||1));
 async function list(user,query,admin) {
   const schema=await schemaColumns();
   const signatureColumns=`${has(schema,'organizer_contracts','signed_at')?'c.signed_at':'NULL::timestamptz AS signed_at'},${has(schema,'organizer_contracts','commission_origin')?'c.commission_origin':'NULL::text AS commission_origin'}`;
-  const rows = await read(`SELECT c.id,c.title,c.version,c.status,c.created_at,c.sent_at,${signatureColumns},c.commission_rate,e.title AS campaign_title,
+  const rows = await read(`SELECT c.id,c.title,c.version,c.status,c.created_at,c.sent_at,${signatureColumns},c.commission_rate,${campaignTitle} AS campaign_title,
      u.full_name AS organizer_name FROM organizer_contracts c JOIN events e ON e.id=c.event_id JOIN users u ON u.id=c.organizer_id
      WHERE ($1::uuid IS NULL OR (c.organizer_id=$1 AND c.sent_at IS NOT NULL))
      AND ($2='' OR strpos(lower(concat_ws(' ',c.title,e.title,u.full_name,u.email,c.id)),lower($2))>0)
@@ -104,15 +120,19 @@ async function campaigns(query) {
 }
 async function lockedCampaign(event,transaction) {
   if(typeof event!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(event)) throw fail('Choisissez une campagne.');
-  const row=await one(`SELECT e.id,e.organizer_id,e.title,e.starts_at,e.ends_at,e.commission_rate,e.commission_rate_override,
+  const row=await one(`SELECT e.id,e.organizer_id,${campaignTitle} AS title,
+    CASE WHEN s.event_id IS NULL THEN to_jsonb(e.starts_at)#>>'{}' ELSE nullif(s.data#>>'{basics,starts_at}','') END AS starts_at,
+    CASE WHEN s.event_id IS NULL THEN to_jsonb(e.ends_at)#>>'{}' ELSE nullif(s.data#>>'{basics,ends_at}','') END AS ends_at,
+    e.commission_rate,e.commission_rate_override,e.contract_publication_recorded,
     u.commission_rate_override AS organizer_commission_override,e.archived_at FROM events e JOIN users u ON u.id=e.organizer_id
+    LEFT JOIN campaign_setups s ON s.event_id=e.id AND s.published_at IS NULL
     WHERE e.id=$1 FOR UPDATE OF e`,[event],transaction);
   if(!row) throw fail('Campagne introuvable.',404);
   return row;
 }
 async function detail(user,key,admin,transaction) {
   const schema=await schemaColumns(transaction);
-  const row=await one(`SELECT c.*,e.title AS campaign_title,u.full_name AS organizer_name FROM organizer_contracts c
+  const row=await one(`SELECT c.*,${campaignTitle} AS campaign_title,u.full_name AS organizer_name FROM organizer_contracts c
     JOIN events e ON e.id=c.event_id JOIN users u ON u.id=c.organizer_id
     WHERE c.id=$1 AND ($2::uuid IS NULL OR (c.organizer_id=$2 AND c.sent_at IS NOT NULL))`,[ref(key),admin?null:user.id],transaction);
   if(!row) throw fail('Contrat introuvable.',404);
@@ -133,35 +153,68 @@ async function record(row,action,user,transaction) {
     [id(),row.id,action,user.id,row.digest||null],transaction);
 }
 
-async function createForCampaign(eventId,transaction) {
-  const event=await one(`SELECT e.id,e.organizer_id,e.title,e.starts_at,e.ends_at,e.commission_rate,e.commission_rate_override,
-    u.commission_rate_override AS organizer_commission_override,e.archived_at FROM events e JOIN users u ON u.id=e.organizer_id
-    WHERE e.id=$1 FOR UPDATE OF e`,[eventId],transaction);
-  if(!event||event.archived_at)throw fail('Campagne introuvable ou archivée.',404);
-  const existing=await one('SELECT id FROM organizer_contracts WHERE event_id=$1 AND sent_at IS NOT NULL ORDER BY version DESC LIMIT 1',[eventId],transaction);
-  if(existing)return existing.id;
-  const configuration=await settings(transaction);
-  const template=configuration?.default_template?await one('SELECT id,title,body FROM organizer_contract_templates WHERE id=$1 AND archived_at IS NULL',[configuration.default_template],transaction):null;
-  if(!template)throw fail('Le modèle standard des contrats doit être configuré par VoteNow avant de créer cette campagne.',503);
+const dayLabel=(value,empty)=>value?new Date(value).toLocaleDateString('fr-FR',{timeZone:'Africa/Douala'}):empty;
+const percent=value=>Number(value).toLocaleString('fr-FR',{maximumFractionDigits:2});
+// Source unique des valeurs injectées dans un contrat de campagne. Téléphone et dates sont facultatifs.
+async function contractValues(event,configuration,custom,contract,transaction) {
   const owner=await one('SELECT full_name,email,phone FROM users WHERE id=$1',[event.organizer_id],transaction);
-  const date=value=>value?new Date(value).toISOString().slice(0,10):'';
-  const contractId=id(),versionRow=await one('SELECT coalesce(max(version),0)+1 AS version FROM organizer_contracts WHERE event_id=$1',[eventId],transaction);
-  const custom=variables(configuration.default_variables,customFields);
-  const merged={...configuration.platform,...custom,organizer_name:owner.full_name,organizer_email:owner.email,
-    organizer_phone:owner.phone,campaign_title:event.title,campaign_start:date(event.starts_at),campaign_end:date(event.ends_at),
-    commission_rate:event.commission_rate,contract_reference:contractId,contract_version:String(versionRow.version)};
-  const rendered=render(template.body,merged),digest=snapshotDigest(template.title,rendered);
-  const commissionOrigin=event.commission_rate_override!==null?'campaign':event.organizer_commission_override!==null?'organizer':'standard';
-  const currentSchema=await schemaColumns(transaction);
-  const row=has(currentSchema,'organizer_contracts','commission_origin')
-    ?await one(`INSERT INTO organizer_contracts(id,event_id,organizer_id,version,title,body,variables,status,sent_at,rendered,digest,commission_rate,commission_origin)
-      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'pending',clock_timestamp(),$8,$9,$10,$11) RETURNING id,title,version,status,sent_at,digest,commission_rate,commission_origin`,
-      [contractId,eventId,event.organizer_id,versionRow.version,template.title,template.body,JSON.stringify(custom),rendered,digest,event.commission_rate,commissionOrigin],transaction)
-    :await one(`INSERT INTO organizer_contracts(id,event_id,organizer_id,version,title,body,variables,status,sent_at,rendered,digest,commission_rate)
-      VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'pending',clock_timestamp(),$8,$9,$10) RETURNING id,title,version,status,sent_at,digest,commission_rate`,
-      [contractId,eventId,event.organizer_id,versionRow.version,template.title,template.body,JSON.stringify(custom),rendered,digest,event.commission_rate],transaction);
-  if(has(currentSchema,'organizer_contract_events','actor_label'))await record(row,'generated',null,transaction);
-  return row.id;
+  const own=Object.fromEntries(Object.entries(custom||{}).filter(([,value])=>value));
+  return {...configuration.platform,...configuration.default_variables,...own,organizer_name:owner.full_name,organizer_email:owner.email,
+    organizer_phone:owner.phone||'numéro non renseigné',campaign_title:event.title,
+    campaign_start:dayLabel(event.starts_at,'à la publication'),campaign_end:dayLabel(event.ends_at,'non définie'),
+    commission_rate:percent(event.commission_rate),organizer_share:percent(100-Number(event.commission_rate)),
+    contract_reference:contract.id,contract_version:String(contract.version)};
+}
+const commissionOriginOf=event=>event.commission_rate_override!==null?'campaign':event.organizer_commission_override!==null?'organizer':'standard';
+async function replacePending(eventId,keepId,signable,user,transaction) {
+  const status=signable?'replaced':'cancelled';
+  const older=await read("UPDATE organizer_contracts SET status=$3 WHERE event_id=$1 AND id<>$2 AND status='pending' RETURNING *",[eventId,keepId,status],transaction);
+  for(const row of older) await record(row,status,user,transaction);
+}
+const notReady=()=>Object.assign(fail('Votre contrat n’est pas encore disponible. Contactez VoteNow pour finaliser sa préparation.',503),{code:'CONTRACT_NOT_READY'});
+// Contrat à signer avant la première publication : créé s'il manque, renouvelé si le taux ou les
+// informations de la campagne ont changé. Un contrat signé, refusé ou annulé n'est jamais modifié.
+async function ensureForCampaign(eventId,transaction,ownerId=null) {
+  const event=await lockedCampaign(eventId,transaction);
+  if(ownerId&&event.organizer_id!==ownerId)throw fail('Campagne introuvable.',404);
+  const latest=await one('SELECT * FROM organizer_contracts WHERE event_id=$1 AND sent_at IS NOT NULL ORDER BY version DESC LIMIT 1',[event.id],transaction);
+  if(event.contract_publication_recorded||event.archived_at)return latest||null;
+  const configuration=await settings(transaction);
+  const pending=latest?.status==='pending'?latest:null;
+  if(latest&&latest.organizer_id===event.organizer_id){
+    if(['refused','cancelled'].includes(latest.status))return latest;
+    const sameRate=Number(latest.commission_rate)===Number(event.commission_rate);
+    if(latest.status==='accepted'&&sameRate)return latest;
+    if(pending&&sameRate){
+      try{if(render(pending.body,await contractValues(event,configuration,pending.variables,pending,transaction))===pending.rendered)return pending;}
+      catch(error){if(!error.status)throw error;return pending;}
+    }
+  }
+  const model=pending||(configuration?.default_template?await one('SELECT title,body FROM organizer_contract_templates WHERE id=$1 AND archived_at IS NULL',[configuration.default_template],transaction):null);
+  if(!model)throw notReady();
+  const custom=pending?pending.variables:variables(configuration.default_variables,customFields);
+  const {version}=await one('SELECT coalesce(max(version),0)+1 AS version FROM organizer_contracts WHERE event_id=$1',[event.id],transaction);
+  const contract={id:id(),version};
+  let rendered;
+  try{rendered=render(model.body,await contractValues(event,configuration,custom,contract,transaction));}
+  catch(error){if(!error.status)throw error;console.warn('[contracts.prepare]',error.message);throw notReady();}
+  const schema=await schemaColumns(transaction),origin=has(schema,'organizer_contracts','commission_origin');
+  const row=await one(`INSERT INTO organizer_contracts(id,event_id,organizer_id,version,title,body,variables,status,sent_at,rendered,digest,commission_rate${origin?',commission_origin':''})
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'pending',clock_timestamp(),$8,$9,$10${origin?',$11':''}) RETURNING *`,
+    [contract.id,event.id,event.organizer_id,version,model.title,model.body,JSON.stringify(custom),rendered,snapshotDigest(model.title,rendered),
+      event.commission_rate,...(origin?[commissionOriginOf(event)]:[])],transaction);
+  await replacePending(event.id,row.id,has(schema,'organizer_contracts','signed_at'),null,transaction);
+  await record(row,'generated',null,transaction);
+  return row;
+}
+// À la création, un modèle non configuré ne bloque pas le brouillon : la publication reste soumise à la signature.
+async function createForCampaign(eventId,transaction) {
+  try{return (await ensureForCampaign(eventId,transaction))?.id||null;}
+  catch(error){if(error.code!=='CONTRACT_NOT_READY')throw error;return null;}
+}
+async function prepare(user,eventId) {
+  const row=await db.transaction(transaction=>ensureForCampaign(eventId,transaction,user.id));
+  return row?{id:row.id,status:row.status}:{id:null,status:null};
 }
 async function draft(user,input,key) {
   return db.transaction(async transaction=>{
@@ -194,23 +247,14 @@ async function transition(user,key,action,input,admin) {
       if(row.status!=='draft'||event.archived_at||row.organizer_id!==event.organizer_id) throw fail('Ce contrat ne peut plus être envoyé.',409);
       if(await one('SELECT id FROM organizer_contracts WHERE event_id=$1 AND version>$2 AND sent_at IS NOT NULL',[event.id,row.version],transaction))
         throw fail('Une version plus récente a déjà été envoyée.',409);
-      const owner=await one('SELECT full_name,email,phone FROM users WHERE id=$1',[event.organizer_id],transaction);
-      const configuration=await settings(transaction);
-      const setup=await one('SELECT data FROM campaign_setups WHERE event_id=$1 AND published_at IS NULL',[event.id],transaction);
-      const basics=setup?.data?.basics||event;
-      const date=value=>value?new Date(value).toISOString().slice(0,10):'';
-      const rendered=render(row.body,{...configuration.platform,...row.variables,organizer_name:owner.full_name,organizer_email:owner.email,
-        organizer_phone:owner.phone,campaign_title:basics.title,campaign_start:date(basics.starts_at),campaign_end:date(basics.ends_at),
-        commission_rate:event.commission_rate,contract_reference:row.id,contract_version:row.version});
-      const commissionOrigin=event.commission_rate_override!==null?'campaign':event.organizer_commission_override!==null?'organizer':'standard';
+      const rendered=render(row.body,await contractValues(event,await settings(transaction),row.variables,row,transaction));
+      const commissionOrigin=commissionOriginOf(event);
       const updated=has(schema,'organizer_contracts','commission_origin')
         ?await one(`UPDATE organizer_contracts SET status='pending',sent_at=clock_timestamp(),rendered=$2,digest=$3,commission_rate=$4,commission_origin=$5
           WHERE id=$1 RETURNING *`,[key,rendered,snapshotDigest(row.title,rendered),event.commission_rate,commissionOrigin],transaction)
         :await one(`UPDATE organizer_contracts SET status='pending',sent_at=clock_timestamp(),rendered=$2,digest=$3,commission_rate=$4
           WHERE id=$1 RETURNING *`,[key,rendered,snapshotDigest(row.title,rendered),event.commission_rate],transaction);
-      const replaced=await read(`UPDATE organizer_contracts SET status='${has(schema,'organizer_contracts','signed_at')?'replaced':'cancelled'}'
-        WHERE event_id=$1 AND id<>$2 AND status='pending' RETURNING *`,[event.id,key],transaction);
-      for(const older of replaced) await record(older,has(schema,'organizer_contracts','signed_at')?'replaced':'cancelled',user,transaction);
+      await replacePending(event.id,key,has(schema,'organizer_contracts','signed_at'),user,transaction);
       await record(updated,action,user,transaction);
       return detail(user,key,true,transaction);
     }
@@ -223,7 +267,7 @@ async function transition(user,key,action,input,admin) {
       if(row.status!=='pending'||input.confirmed!==true||input.digest!==initial.digest)
         throw fail('Le contrat a changé. Relisez sa version intégrale avant de signer.',409);
       if(Number(row.commission_rate)!==Number(event.commission_rate))
-        throw fail('Le taux de commission a changé depuis l’envoi. Une nouvelle version du contrat est requise.',409);
+        throw fail('Le taux de commission a changé. Rouvrez le contrat depuis votre campagne pour signer la version à jour.',409);
       const signer=await one('SELECT id,full_name,email FROM users WHERE id=$1 AND id=$2 FOR UPDATE',[user.id,row.organizer_id],transaction);
       if(!signer?.full_name||!signer.email)throw fail('Les informations vérifiées du signataire sont indisponibles.',409);
       const signedAt=new Date().toISOString();
@@ -243,7 +287,7 @@ async function transition(user,key,action,input,admin) {
     }
     const decision=!admin&&['accepted','refused'].includes(action);
     if(decision&&action==='accepted'&&Number(row.commission_rate)!==Number(event.commission_rate))
-      throw fail('Le taux de commission a changé depuis l’envoi. Une nouvelle version du contrat est requise.',409);
+      throw fail('Le taux de commission a changé. Rouvrez le contrat depuis votre campagne pour signer la version à jour.',409);
     const allowed=decision ? row.status==='pending'&&input.confirmed===true&&input.digest===initial.digest
       : admin&&((action==='cancelled'&&['draft','pending'].includes(row.status))||
         (action==='archived'&&['draft','cancelled',...(has(schema,'organizer_contracts','signed_at')?['replaced']:[]),'accepted','refused'].includes(row.status)));
@@ -257,19 +301,24 @@ function publicationFailure(error) {
   return error.original?.constraint==='organizer_contract_before_publish';
 }
 const publicationMessage='La campagne nécessite un contrat accepté pour cette version et ce taux de commission.';
+const campaignLabels={campaign_title:'nom de la campagne',campaign_start:'début de la campagne',campaign_end:'fin de la campagne',contract_reference:'référence du contrat',contract_version:'version'};
 async function standard(user) {
   const [configuration,template,commission]=await Promise.all([
     settings(),
     one(`SELECT t.id,t.title,t.body FROM organizer_contract_templates t JOIN organizer_contract_settings s ON s.default_template=t.id
       WHERE s.singleton AND t.archived_at IS NULL`),
-    one('SELECT default_rate FROM commercial_commission_settings WHERE singleton')
+    require('./campaignCommission').resolve(user.id)
   ]);
   if(!template)throw fail('Le modèle standard des contrats n’est pas encore disponible.',404);
-  return {type:'standard_template',title:template.title,body:template.body,commission_rate:Number(commission?.default_rate??15),
+  // Les valeurs propres à chaque campagne restent indiquées entre crochets.
+  const known={...configuration.platform,...configuration.default_variables,organizer_name:user.full_name,organizer_email:user.email,organizer_phone:user.phone||'numéro non renseigné',
+    commission_rate:percent(commission.commission_rate),organizer_share:percent(100-commission.commission_rate)};
+  const body=template.body.replace(/\{\{([^{}]+)\}\}/g,(_,name)=>known[name.trim()]||`[${campaignLabels[name.trim()]||'à compléter'}]`);
+  return {type:'standard_template',title:template.title,body,commission_rate:commission.commission_rate,
     requires_signature:Boolean(configuration?.required)};
 }
 async function download(user,key,admin) {
-  const row=await one(`SELECT c.*,e.title AS campaign_title,u.full_name AS organizer_name FROM organizer_contracts c
+  const row=await one(`SELECT c.*,${campaignTitle} AS campaign_title,u.full_name AS organizer_name FROM organizer_contracts c
     JOIN events e ON e.id=c.event_id JOIN users u ON u.id=c.organizer_id
     WHERE c.id=$1 AND ($2::uuid IS NULL OR (c.organizer_id=$2 AND c.sent_at IS NOT NULL))`,[ref(key),admin?null:user.id]);
   if(!row)throw fail('Contrat introuvable.',404);
@@ -287,5 +336,5 @@ function pdfFilename(contract,signed) {
   const slug=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)||'Organisateur';
   return `VoteNow_Contrat_${slug(contract.organizer_name)}_${slug(contract.campaign_title)}${signed?'_signe':''}.pdf`;
 }
-module.exports={settings,settingsUpdate,templates,templateSave,templateArchive,list,campaigns,detail,draft,transition,standard,download,createForCampaign,
+module.exports={settings,settingsUpdate,templates,templateSave,templateArchive,list,campaigns,detail,draft,transition,standard,download,createForCampaign,prepare,reference,
   fields,platformFields,customFields,partnerFields,signatureConsents,renderTemplate:render,publicationFailure,publicationMessage};

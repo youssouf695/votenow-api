@@ -20,14 +20,15 @@ async function pdf(req,res,admin) {
 const organizer=express.Router();
 organizer.use(auth,authorize('organizer'));
 organizer.get('/',run(req=>contracts.list(req.user,req.query,false)));
-organizer.get('/standard',run(()=>contracts.standard()));
+organizer.get('/standard',run(req=>contracts.standard(req.user)));
+organizer.post('/campaigns/:eventId/prepare',run(req=>contracts.prepare(req.user,req.params.eventId)));
 organizer.get('/:id',run(req=>contracts.detail(req.user,req.params.id,false)));
 organizer.get('/:id/pdf',run((req,res)=>pdf(req,res,false)));
 organizer.post('/:id/decision',run(req=>contracts.transition(req.user,req.params.id,req.body?.action,req.body||{},false)));
 
 const admin=express.Router();
 admin.get('/',run(req=>contracts.list(req.user,req.query,true)));
-admin.get('/settings',run(async()=>({settings:await contracts.settings(),fields:contracts.fields,platformFields:contracts.platformFields,customFields:contracts.customFields})));
+admin.get('/settings',run(async()=>({settings:await contracts.settings(),fields:contracts.fields,platformFields:contracts.platformFields,customFields:contracts.customFields,reference:contracts.reference})));
 admin.patch('/settings',run(req=>contracts.settingsUpdate(req.body||{})));
 admin.get('/templates',run(()=>contracts.templates()));
 admin.post('/templates',run(req=>contracts.templateSave(req.body||{})));

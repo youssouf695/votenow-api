@@ -110,7 +110,7 @@ async function changeLocked(event, actor, input, transaction) {
   }
   if (next!==previous || inherited) {
     const accepted=await query(`SELECT commission_rate FROM organizer_contracts WHERE event_id=:id AND status='accepted' ORDER BY version DESC LIMIT 1`,{id:event.id},transaction);
-    if(accepted[0]&&Number(accepted[0].commission_rate)!==next) throw failure('Un contrat accepté fixe actuellement un autre taux. Établissez une nouvelle version avant de modifier la commission.',409);
+    if(accepted[0]&&Number(accepted[0].commission_rate)!==next) throw failure('Un contrat accepté fixe actuellement un autre taux. Archivez ce contrat, modifiez la commission, puis faites signer une nouvelle version.',409);
     await event.update({commission_rate:next,commission_rate_override:inherited?null:next},{transaction});
   }
   await query(`
