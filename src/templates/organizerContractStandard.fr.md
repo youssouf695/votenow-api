@@ -12,7 +12,7 @@ VoteNow fournit un service numérique de gestion des campagnes de vote, des cand
 
 Article 3. Durée
 
-Le contrat prend effet après signature valable des parties, pour {{contract_duration}}. Les obligations de règlement, de confidentialité et de traitement des litiges survivent à son expiration selon leur nature.
+Le contrat prend effet après signature valable des parties, à compter de la dernière signature, pour {{contract_duration}}. Les obligations de règlement, de confidentialité et de traitement des litiges survivent à son expiration selon leur nature.
 
 Article 4. Services VoteNow
 

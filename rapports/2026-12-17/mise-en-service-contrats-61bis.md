@@ -1,0 +1,8 @@
+# Mission 61bis — Mise en service des contrats organisateurs (suite de 61)
+- **Modèle** : texte de `references/contrats/VoteNow_Modele_Contrat.pdf` ; valeurs de l'exemple officiel reprises (conditions particulières « aucune », durée « la durée de la campagne », effet à la dernière signature). Article 1 adapté : identifiant, adresse et qualité de l'organisateur ne sont pas collectés, remplacés par e-mail et téléphone.
+- **Informations indispensables absentes des documents** : raison sociale, immatriculation, adresse, représentant, droit applicable et juridiction de VoteNow. À écrire dans `references/contrats/informations-votenow.json`. Rien n'a été inventé.
+- **Initialisation** : `node scripts/init-organizer-contract-template.js` affiche le texte, les manques, puis un code lié au contenu exact ; `--activer=<code>` l'active. Relançable sans effet ; refuse un contenu incomplet, modifié depuis la validation, ou un autre modèle déjà par défaut. **Non activé.**
+- **Corrigé après revue de sécurité de la 61** : un contrat refusé, annulé ou archivé n'est plus remplacé automatiquement ; un brouillon en préparation par un administrateur n'est plus devancé.
+- **Contrôlé** (transaction annulée) : initialisation, création, signature, publication, historique, ancienne campagne publiée sans contrat (rien de créé ni d'exigé). PDF signé relu (version précédant la correction de sécurité, qui ne le modifie pas). API locale redémarrée.
+- **À trancher juridiquement** : le contrat prend effet à la signature « des parties », mais l'application n'enregistre que celle de l'organisateur.
+- **Reste** : écrans non contrôlés visuellement ; PDF, détail cosmétique : un paragraphe coupé entre deux pages continue en caractères plus petits. Aucune migration.

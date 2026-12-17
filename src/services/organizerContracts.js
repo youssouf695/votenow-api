@@ -173,7 +173,7 @@ async function replacePending(eventId,keepId,signable,user,transaction) {
 }
 const notReady=()=>Object.assign(fail('Votre contrat n’est pas encore disponible. Contactez VoteNow pour finaliser sa préparation.',503),{code:'CONTRACT_NOT_READY'});
 // Contrat à signer avant la première publication : créé s'il manque, renouvelé si le taux ou les
-// informations de la campagne ont changé. Un contrat signé, refusé ou annulé n'est jamais modifié.
+// informations de la campagne ont changé.
 async function ensureForCampaign(eventId,transaction,ownerId=null) {
   const event=await lockedCampaign(eventId,transaction);
   if(ownerId&&event.organizer_id!==ownerId)throw fail('Campagne introuvable.',404);
@@ -181,14 +181,17 @@ async function ensureForCampaign(eventId,transaction,ownerId=null) {
   if(event.contract_publication_recorded||event.archived_at)return latest||null;
   const configuration=await settings(transaction);
   const pending=latest?.status==='pending'?latest:null;
-  if(latest&&latest.organizer_id===event.organizer_id){
-    if(['refused','cancelled'].includes(latest.status))return latest;
-    const sameRate=Number(latest.commission_rate)===Number(event.commission_rate);
-    if(latest.status==='accepted'&&sameRate)return latest;
-    if(pending&&sameRate){
-      try{if(render(pending.body,await contractValues(event,configuration,pending.variables,pending,transaction))===pending.rendered)return pending;}
-      catch(error){if(!error.status)throw error;return pending;}
-    }
+  const sameOwner=latest?.organizer_id===event.organizer_id;
+  // Signé, refusé, annulé ou archivé : seul un administrateur peut proposer une autre version.
+  if(sameOwner&&!pending)return latest;
+  // Une version en préparation par un administrateur n'est jamais devancée.
+  if(await one("SELECT id FROM organizer_contracts WHERE event_id=$1 AND status='draft' AND version>$2 LIMIT 1",[event.id,latest?.version||0],transaction)){
+    if(sameOwner)return latest;
+    throw notReady();
+  }
+  if(sameOwner&&Number(latest.commission_rate)===Number(event.commission_rate)){
+    try{if(render(pending.body,await contractValues(event,configuration,pending.variables,pending,transaction))===pending.rendered)return pending;}
+    catch(error){if(!error.status)throw error;return pending;}
   }
   const model=pending||(configuration?.default_template?await one('SELECT title,body FROM organizer_contract_templates WHERE id=$1 AND archived_at IS NULL',[configuration.default_template],transaction):null);
   if(!model)throw notReady();
@@ -301,6 +304,34 @@ function publicationFailure(error) {
   return error.original?.constraint==='organizer_contract_before_publish';
 }
 const publicationMessage='La campagne nécessite un contrat accepté pour cette version et ce taux de commission.';
+// Contenu proposé à la validation ; le code change dès que le texte ou une information change.
+function standardPreview(information) {
+  const platform=variables(information?.platform,platformFields),custom=variables(information?.default_variables,customFields);
+  const values={...platform,...custom};
+  const missing=[...new Set(placeholders(reference.body))].filter(key=>!contextFields.includes(key)&&!values[key]);
+  const body=reference.body.replace(/\{\{([^{}]+)\}\}/g,(match,name)=>values[name.trim()]||match);
+  const code=createHash('sha256').update(JSON.stringify([reference.title,reference.body,platform,custom])).digest('hex').slice(0,12);
+  return {title:reference.title,body,missing,code,platform,custom};
+}
+// Active le modèle validé. N'écrase jamais un autre modèle par défaut et ne touche à aucun contrat existant.
+async function initializeStandard(information,code) {
+  const preview=standardPreview(information);
+  if(preview.missing.length) throw fail('Informations à compléter avant activation : '+preview.missing.join(', ')+'.');
+  if(code!==preview.code) throw fail('Le contenu ne correspond pas au code validé. Relisez-le avant de l’activer.',409);
+  return db.transaction(async transaction=>{
+    const current=await one('SELECT default_template,platform,default_variables FROM organizer_contract_settings WHERE singleton FOR UPDATE',[],transaction);
+    const existing=await one('SELECT id FROM organizer_contract_templates WHERE title=$1 AND body=$2 AND archived_at IS NULL ORDER BY id LIMIT 1',[reference.title,reference.body],transaction);
+    if(current.default_template){
+      const values={...current.platform,...current.default_variables},wanted={...preview.platform,...preview.custom};
+      if(current.default_template===existing?.id&&Object.keys(wanted).every(key=>(values[key]||'')===wanted[key])) return {changed:false,id:existing.id};
+      throw fail('Un modèle par défaut est déjà configuré. Modifiez-le depuis Administration > Contrats.',409);
+    }
+    const template=existing||await one('INSERT INTO organizer_contract_templates(id,title,body) VALUES($1,$2,$3) RETURNING id',[id(),reference.title,reference.body],transaction);
+    await read('UPDATE organizer_contract_settings SET required=true,default_template=$1,platform=$2::jsonb,default_variables=$3::jsonb WHERE singleton',
+      [template.id,JSON.stringify(preview.platform),JSON.stringify(preview.custom)],transaction);
+    return {changed:true,id:template.id};
+  });
+}
 const campaignLabels={campaign_title:'nom de la campagne',campaign_start:'début de la campagne',campaign_end:'fin de la campagne',contract_reference:'référence du contrat',contract_version:'version'};
 async function standard(user) {
   const [configuration,template,commission]=await Promise.all([
@@ -336,5 +367,5 @@ function pdfFilename(contract,signed) {
   const slug=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)||'Organisateur';
   return `VoteNow_Contrat_${slug(contract.organizer_name)}_${slug(contract.campaign_title)}${signed?'_signe':''}.pdf`;
 }
-module.exports={settings,settingsUpdate,templates,templateSave,templateArchive,list,campaigns,detail,draft,transition,standard,download,createForCampaign,prepare,reference,
+module.exports={settings,settingsUpdate,templates,templateSave,templateArchive,list,campaigns,detail,draft,transition,standard,download,createForCampaign,prepare,reference,standardPreview,initializeStandard,
   fields,platformFields,customFields,partnerFields,signatureConsents,renderTemplate:render,publicationFailure,publicationMessage};

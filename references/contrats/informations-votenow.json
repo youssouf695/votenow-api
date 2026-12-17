@@ -1,0 +1,13 @@
+{
+  "platform": {
+    "votenow_name": "",
+    "votenow_registration": "",
+    "votenow_address": "",
+    "votenow_representative": "",
+    "votenow_governing_law": ""
+  },
+  "default_variables": {
+    "financial_terms": "aucune",
+    "contract_duration": "la durée de la campagne"
+  }
+}
