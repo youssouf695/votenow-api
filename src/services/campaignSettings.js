@@ -67,6 +67,27 @@ function settings(input) {
     }
     if (Object.keys(style).length) result.style = style;
   }
+  // Ordre et apparence des sections : l'accueil reste en tête ; la visibilité reste portée par les options existantes.
+  if (input.sections !== undefined && input.sections !== null) {
+    const ids = ['categories', 'podium', 'candidats', 'classement', 'galerie'], s = input.sections, out = {};
+    if (typeof s !== 'object' || Array.isArray(s)) throw invalid('Sections invalides');
+    if (s.order !== undefined) {
+      if (!Array.isArray(s.order) || s.order.length !== ids.length || !ids.every(id => s.order.includes(id))) throw invalid('Ordre des sections invalide');
+      out.order = [...s.order];
+    }
+    if (s.items !== undefined) {
+      if (!s.items || typeof s.items !== 'object' || Array.isArray(s.items)) throw invalid('Sections invalides');
+      for (const [id, row] of Object.entries(s.items)) {
+        if (!ids.includes(id) || !row || typeof row !== 'object') throw invalid('Sections invalides');
+        const item = {};
+        if (row.title !== undefined) item.title = text(row.title, 80, 'Titre de section');
+        for (const key of ['bg', 'text']) if (row[key] !== undefined) { if (!/^#[a-f0-9]{6}$/i.test(row[key])) throw invalid('Couleur de section invalide'); item[key] = row[key]; }
+        if (row.space !== undefined) { if (!Number.isInteger(row.space) || row.space < 0 || row.space > 160) throw invalid('Marge de section invalide'); item.space = row.space; }
+        if (Object.keys(item).length) (out.items ||= {})[id] = item;
+      }
+    }
+    if (Object.keys(out).length) result.sections = out;
+  }
   // Bannière facultative : absente, le rendu du modèle reste inchangé.
   if (input.banner !== undefined && input.banner !== null) {
     const b = input.banner, int = (v, min, max, d) => v === undefined ? d : (Number.isInteger(v) && v >= min && v <= max ? v : (() => { throw invalid('Réglage de bannière invalide'); })());
