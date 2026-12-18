@@ -44,6 +44,10 @@ router.post('/:id/partner-logo', authorize('organizer','admin'), rateLimit({scop
 router.post('/:id/gallery-image', authorize('organizer','admin'), rateLimit({scope:'gallery-image',seconds:3600,limit:30,identify:req=>req.user.id}), express.raw({type:['image/jpeg','image/png','image/webp'],limit:'5mb'}), campaignAssets.uploadGalleryImage);
 router.get('/:id/site', authorize('organizer', 'admin'), campaignController.getSite);
 router.put('/:id/site', authorize('organizer', 'admin'), campaignController.saveSite);
+const siteDraft=action=>async(req,res)=>{res.set('Cache-Control','no-store, private');try{res.json(await action(require('../services/siteDrafts'),req))}catch(error){res.status(error.status||503).json({error:error.status?error.message:'Brouillon indisponible.'})}};
+router.get('/:id/site/draft', authorize('organizer', 'admin'), siteDraft((s,req)=>s.get(req.user,req.params.id)));
+router.put('/:id/site/draft', authorize('organizer', 'admin'), siteDraft((s,req)=>s.save(req.user,req.params.id,req.body)));
+router.delete('/:id/site/draft', authorize('organizer', 'admin'), siteDraft((s,req)=>s.remove(req.user,req.params.id)));
 router.post('/:id/archive', authorize('organizer', 'admin'), campaignController.archive);
 
 router.delete('/:id', authorize('organizer', 'admin'), (req, res) => {

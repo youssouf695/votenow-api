@@ -1,0 +1,6 @@
+# STUDIO-07quater — Sauvegarde automatique de l'éditeur de site (suite de STUDIO-07ter)
+- Migration additive `campaign-site-drafts.sql` **appliquée sur la base partagée** : brouillon privé par utilisateur et campagne, avec révision ; jamais lu par le site public. 17 campagnes avant/après.
+- `GET/PUT/DELETE /api/events/:id/site/draft` : propriétaire uniquement (comme la publication), révision attendue obligatoire (aucun écrasement depuis un autre onglet), 200 Ko max. **N'écrit jamais dans la campagne** ; seule « Publier les modifications » (`PUT /site`) met en ligne, enregistre la version et supprime le brouillon dans la même transaction.
+- Éditeur de site : brouillon enregistré 3 s après chaque modification, reprise proposée au chargement (« Reprendre / Ignorer », avertissement si le site a été publié depuis), annuler/rétablir (boutons, Ctrl/Cmd+Z), indicateur (non publié, enregistrement, enregistré à HH:MM, erreur, conflit).
+- Annuler/rétablir extrait dans un hook partagé `lib/campaign/useUndo.js`, réutilisé par le studio de création (DRY).
+- Contrôles : test en transaction annulée (révisions 1→2, doublon et révision périmée refusés 409, autre utilisateur 404, site public et version inchangés, suppression, 0 ligne conservée), `node --check`, ESLint sans nouvel avertissement. **Non fait** : parcours navigateur et captures 390/1280.

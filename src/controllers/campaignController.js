@@ -35,6 +35,8 @@ exports.saveSite=async(req,res)=>{try{
   if(visualChange)await versions.baseline(event,transaction);
   await event.update({site_config:config,partners,site_version:event.site_version+1},{transaction});
   if(visualChange)await versions.record(event.id,config,req.user.id,transaction);
+  // Publié : le brouillon privé de cet utilisateur n'a plus lieu d'être.
+  await require('../services/siteDrafts').discard(req.user,event.id,transaction);
  });
  return exports.getSite(req,res);
 }catch(err){error(res,err);}};
