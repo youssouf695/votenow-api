@@ -1,0 +1,7 @@
+# STUDIO-07quinquies — Bibliothèque des médias et optimisation (suite de STUDIO-07quater)
+- Existant examiné : aucune trace des fichiers envoyés en base ; deux voies d'envoi (direct Cloudinary depuis le navigateur, ou via l'API qui convertit déjà en WebP 1600 px).
+- Bibliothèque **sans migration** : `GET /api/users/me/media` liste les images Cloudinary déjà présentes dans les campagnes de l'organisateur (fiches, candidats, catégories, partenaires, galerie, bannière, brouillons du studio, versions publiées et brouillons de site). Lecture seule, isolée par organisateur (vérifié : 81 et 8 images, aucune en commun), 300 dernières.
+- Dans chaque champ image des deux studios : « Importer une image » et « Choisir dans la bibliothèque » (miniatures, aperçu, « Utiliser cette image ») ; l'adresse existante est réutilisée sans nouvel envoi. Désactivée dans le profil et les formulaires publics de candidature.
+- Optimisation des nouvelles images dans le navigateur avant tout envoi : 2400 px max (1024 px pour les profils), WebP qualité 0,88 avec transparence conservée, ou PNG/JPEG redimensionné s'il est plus léger ; original envoyé si aucun gain. Test : photo 5,8 Mo → 530 Ko, transparence conservée.
+- Aucun fichier existant modifié ni supprimé. Contrôles : requête réelle en lecture, test d'optimisation dans Chromium, ESLint sans nouvel avertissement.
+- Limites : les images importées mais jamais enregistrées dans une campagne n'apparaissent pas ; la limite de 5 Mo reste vérifiée avant optimisation. **Non fait** : captures 390/1280 clair/sombre.
