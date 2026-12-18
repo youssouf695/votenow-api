@@ -7,3 +7,4 @@ exports.get=run(req=>service.get(req.user,req.params.id));
 exports.save=run(req=>service.save(req.user,req.params.id,req.body));
 exports.restart=run(req=>service.restart(req.user,req.params.id,req.body));
 exports.publish=run(req=>service.publish(req.user,req.params.id,req.body));
+exports.versions=run(req=>service.versions(req.user,req.params.id));

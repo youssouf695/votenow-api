@@ -36,6 +36,7 @@ router.get('/:id/setup',authorize('organizer','admin'),setupController.get);
 router.put('/:id/setup',authorize('organizer','admin'),setupController.save);
 router.post('/:id/setup/restart',authorize('organizer','admin'),setupController.restart);
 router.post('/:id/setup/publish',authorize('organizer','admin'),setupController.publish);
+router.get('/:id/presentation-versions',authorize('organizer','admin'),setupController.versions);
 const campaignController = require('../controllers/campaignController');
 const campaignAssets = require('../controllers/campaignAssetController');
 const { rateLimit } = require('../middleware/rateLimit');
