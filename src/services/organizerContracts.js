@@ -60,7 +60,7 @@ async function settings(transaction,schema) {
   return row?{...row,signature_capable:has(current,'organizer_contracts','signed_at')}:row;
 }
 const templates = () => read('SELECT id,title,body,archived_at FROM organizer_contract_templates ORDER BY archived_at NULLS FIRST,title,id');
-async function settingsUpdate(input) {
+async function settingsUpdate(input,user) {
   // Signature facultative par défaut : elle ne bloque jamais la publication, sauf si l'administrateur l'exige.
   if(typeof input.required!=='boolean') throw fail('Paramètre de signature invalide.');
   const template = input.default_template ? ref(input.default_template) : null;
@@ -73,6 +73,13 @@ async function settingsUpdate(input) {
       const values={...variables(input.platform,platformFields),...variables(input.default_variables,customFields)};
       const missing=[...new Set(placeholders(body))].filter(key=>!contextFields.includes(key)&&!values[key]);
       if(missing.length) throw fail('Renseignez ces valeurs utilisées par le modèle : '+missing.map(key=>'{{'+key+'}}').join(', ')+'.');
+    }
+    const before=await one('SELECT required FROM organizer_contract_settings WHERE singleton',[],transaction);
+    // Trace chaque changement de l'obligation de signature (table installée par organizer-contract-settings-audit.sql).
+    if(before&&before.required!==input.required){
+      if(await one("SELECT to_regclass('organizer_contract_settings_audit') IS NOT NULL AS ok",[],transaction).then(r=>r?.ok))
+        await read('INSERT INTO organizer_contract_settings_audit(actor_id,previous_required,next_required) VALUES($1,$2,$3)',[user.id,before.required,input.required],transaction);
+      else console.warn('[contracts.settings.required]',{actor:user.id,previous:before.required,next:input.required});
     }
     if(has(schema,'organizer_contract_settings','default_variables')) return one('UPDATE organizer_contract_settings SET required=$1,default_template=$2,platform=$3::jsonb,default_variables=$4::jsonb WHERE singleton RETURNING required,default_template,platform,default_variables',
       [input.required,template,JSON.stringify(variables(input.platform,platformFields)),JSON.stringify(variables(input.default_variables,customFields))],transaction);
@@ -328,7 +335,7 @@ async function initializeStandard(information,code) {
       throw fail('Un modèle par défaut est déjà configuré. Modifiez-le depuis Administration > Contrats.',409);
     }
     const template=existing||await one('INSERT INTO organizer_contract_templates(id,title,body) VALUES($1,$2,$3) RETURNING id',[id(),reference.title,reference.body],transaction);
-    await read('UPDATE organizer_contract_settings SET required=true,default_template=$1,platform=$2::jsonb,default_variables=$3::jsonb WHERE singleton',
+    await read('UPDATE organizer_contract_settings SET default_template=$1,platform=$2::jsonb,default_variables=$3::jsonb WHERE singleton',
       [template.id,JSON.stringify(preview.platform),JSON.stringify(preview.custom)],transaction);
     return {changed:true,id:template.id};
   });
@@ -337,8 +344,9 @@ const campaignLabels={campaign_title:'nom de la campagne',campaign_start:'début
 async function standard(user) {
   const [configuration,template,commission]=await Promise.all([
     settings(),
-    one(`SELECT t.id,t.title,t.body FROM organizer_contract_templates t JOIN organizer_contract_settings s ON s.default_template=t.id
-      WHERE s.singleton AND t.archived_at IS NULL`),
+    // Modèle validé s'il est activé, sinon le modèle standard installé, présenté comme provisoire.
+    one(`SELECT t.id,t.title,t.body,(s.default_template=t.id) AS validated FROM organizer_contract_templates t JOIN organizer_contract_settings s ON s.singleton
+      WHERE t.archived_at IS NULL ORDER BY (s.default_template=t.id) DESC NULLS LAST,t.id LIMIT 1`),
     require('./campaignCommission').resolve(user.id)
   ]);
   if(!template)throw fail('Le modèle standard des contrats n’est pas encore disponible.',404);
@@ -347,7 +355,9 @@ async function standard(user) {
     commission_rate:percent(commission.commission_rate),organizer_share:percent(100-commission.commission_rate)};
   const body=template.body.replace(/\{\{([^{}]+)\}\}/g,(_,name)=>known[name.trim()]||`[${campaignLabels[name.trim()]||'à compléter'}]`);
   return {type:'standard_template',title:template.title,body,commission_rate:commission.commission_rate,
-    requires_signature:Boolean(configuration?.required)};
+    requires_signature:Boolean(configuration?.required),provisional:template.validated!==true,
+    contracts:await one(`SELECT count(*) FILTER(WHERE status='accepted' AND signed_at IS NOT NULL)::int AS signed,count(*) FILTER(WHERE status='pending')::int AS pending
+      FROM organizer_contracts WHERE organizer_id=$1`,[user.id])};
 }
 async function download(user,key,admin) {
   const row=await one(`SELECT c.*,${campaignTitle} AS campaign_title,u.full_name AS organizer_name FROM organizer_contracts c
