@@ -49,6 +49,24 @@ function settings(input) {
   const overlay=input.hero_overlay??template.hero_overlay;
   if(!Number.isInteger(overlay)||overlay<35||overlay>85)throw invalid('Opacité de couverture invalide');
   result.hero_overlay=overlay;
+  // Styles de composants facultatifs : schéma partagé avec le site (component-styles.json).
+  if (input.style !== undefined && input.style !== null) {
+    const {schema} = require('../config/component-styles.json'), style = {};
+    if (typeof input.style !== 'object' || Array.isArray(input.style)) throw invalid('Style de composant invalide');
+    for (const [part, row] of Object.entries(input.style)) {
+      const fields = schema[part];
+      if (!fields || !row || typeof row !== 'object' || Array.isArray(row)) throw invalid('Style de composant invalide');
+      const clean = {};
+      for (const [key, value] of Object.entries(row)) {
+        const rule = fields[key];
+        const ok = rule && (rule[0] === 'color' ? typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value) : rule[0] === 'int' ? Number.isInteger(value) && value >= rule[1] && value <= rule[2] : rule[1].includes(value));
+        if (!ok) throw invalid('Style de composant invalide');
+        clean[key] = value;
+      }
+      if (Object.keys(clean).length) style[part] = clean;
+    }
+    if (Object.keys(style).length) result.style = style;
+  }
   // Bannière facultative : absente, le rendu du modèle reste inchangé.
   if (input.banner !== undefined && input.banner !== null) {
     const b = input.banner, int = (v, min, max, d) => v === undefined ? d : (Number.isInteger(v) && v >= min && v <= max ? v : (() => { throw invalid('Réglage de bannière invalide'); })());

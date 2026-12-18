@@ -1,0 +1,6 @@
+# STUDIO-04 — Personnalisation des composants (suite de STUDIO-03 ; suivante : STUDIO-05)
+- Réglage `style` facultatif par composant : cartes (fond, bordure, arrondi, ombre), photos (format, zoom, cadrage, fichiers inchangés), boutons (couleurs, forme, taille, style), typographie (5 polices système, taille, graisse, couleurs), badges, couleur du podium, animations (fondu, montée, zoom, cascade ; désactivées si « réduire les animations »).
+- Studio : réglages placés dans les groupes STUDIO-03 (Couleurs → typographie ; Candidats → cartes, photos, badges, animations ; Podium ; Boutons), styles prédéfinis visuels pour cartes et boutons, options avancées repliables, « Réinitialiser » par composant.
+- Schéma unique `component-styles.json` copié à l'identique dans l'API et le site (validation stricte côté API) ; aperçu et page publique utilisent le même rendu. Sans `style`, modèles (dont Prestige doré) et campagnes inchangés. Visibilité podium/leader/numéro : options existantes réutilisées ; aucune règle de vote ou de classement touchée.
+- Contrôles : ESLint, validation API (sans style, style valide, 3 refus). **Non fait (délai)** : captures 390/1280 clair/sombre.
+- Aucune migration. Déployer l'API avant le site.
