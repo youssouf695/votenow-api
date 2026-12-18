@@ -1,0 +1,7 @@
+# STUDIO-07ter — Édition de l'apparence après publication et versions (suite de STUDIO-07bis)
+- **Correction de STUDIO-07bis** : l'édition après publication existait déjà (fiche de campagne › Site, `CampaignEditor`, `PUT /events/:id/site`). Aucune nouvelle table ni nouvel écran : l'historique y est branché.
+- À chaque publication d'une apparence modifiée : version enregistrée (date, auteur) dans la même transaction. Campagne publiée avant l'historique : sa configuration en ligne devient automatiquement la « version initiale ». Les publications par l'assistant de création sont aussi enregistrées.
+- Onglet « Versions » : liste (version, date, auteur, « En ligne »), aperçu plein écran en lecture seule, « Restaurer dans le brouillon ». Le site public ne change qu'avec « Publier les modifications » (libellé clarifié, statut « Brouillon privé : modifications non publiées »).
+- Accès : propriétaire de la campagne ou administrateur (404 sinon). Seule la configuration visuelle est historisée et restaurée ; catégories, partenaires, candidats, votes, tarifs et finances non concernés.
+- Contrôles : test en transaction annulée (version initiale unique, auteur, 404 pour un autre utilisateur, configuration en ligne inchangée, 0 ligne conservée), `node --check`, ESLint sans nouvel avertissement. **Non fait** : captures de l'onglet 390/1280 clair/sombre.
+- **Restant** : cet éditeur n'a pas la sauvegarde automatique ni la copie de secours du studio de création (brouillon perdu si l'onglet est fermé sans publier ; un avertissement de sortie existe).

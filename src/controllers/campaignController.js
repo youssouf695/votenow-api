@@ -31,7 +31,10 @@ exports.saveSite=async(req,res)=>{try{
   if(removed.length){const [applications]=await sequelize.query('SELECT 1 FROM campaign_applications WHERE event_id=:event AND category_id IN (:ids) LIMIT 1',{replacements:{event:event.id,ids:removed},transaction});if(applications.length)throw fail('Cette catégorie contient des candidatures. Conservez-la pour préserver leurs dossiers.',409);}
   if(removed.length)await CampaignCategory.destroy({where:{id:{[Op.in]:removed},event_id:event.id},transaction});
   for(const group of groups)await CampaignCategory.upsert({...group,event_id:event.id},{transaction});
+  const versions=require('../services/presentationVersions'),visualChange=JSON.stringify(event.site_config||null)!==JSON.stringify(config);
+  if(visualChange)await versions.baseline(event,transaction);
   await event.update({site_config:config,partners,site_version:event.site_version+1},{transaction});
+  if(visualChange)await versions.record(event.id,config,req.user.id,transaction);
  });
  return exports.getSite(req,res);
 }catch(err){error(res,err);}};

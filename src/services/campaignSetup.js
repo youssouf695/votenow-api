@@ -135,23 +135,7 @@ async function publish(user,id,input){if(!uuid(id))throw fail('Campagne invalide
  const b=data.basics,config=validate.settings({...s.event.site_config,...(data.presentation||{}),template_id:data.presentation?.template_id||s.event.site_config?.template_id||'editorial',header_text:data.content.header_text,footer_text:data.content.footer_text});
  await query('UPDATE campaign_setups SET step=5,completed=5,published_at=now(),revision=revision+1,updated_at=now() WHERE event_id=:id',{id},transaction);
  await s.event.update({...b,title:b.title.trim(),description:b.description||null,cover_image_url:b.cover_image_url||null,avatar_url:b.avatar_url||null,starts_at:b.starts_at||new Date(),ends_at:b.ends_at||null,site_config:config,partners:validate.partners(data.content.partners),status:'active',site_version:s.event.site_version+1},{transaction});
- await recordVersion(id,config,user.id,transaction);
+ await require('./presentationVersions').record(id,config,user.id,transaction);
  return {event:s.event.toJSON(),message:'Campagne enregistrée et publiée.'};
 })}
-// Historique des configurations visuelles publiées : ajout seul, jamais de modification ni de suppression.
-async function recordVersion(eventId,config,userId,transaction){
- if(!(await query("SELECT to_regclass('campaign_presentation_versions') IS NOT NULL AS ok",{},transaction))[0]?.ok)return;
- await query(`INSERT INTO campaign_presentation_versions(id,event_id,version,site_config,published_by)
-  SELECT :id,:eventId,coalesce(max(version),0)+1,CAST(:config AS jsonb),:userId FROM campaign_presentation_versions WHERE event_id=:eventId`,
-  {id:require('ulid').ulid(),eventId,config:JSON.stringify(config),userId},transaction);
-}
-// Réservé au propriétaire de la campagne (ou à un administrateur).
-async function versions(user,id){
- const event=await Event.findOne({where:user.role==='admin'?{id}:{id,organizer_id:user.id},attributes:['id']});
- if(!event)throw fail('Campagne introuvable',404);
- if(!(await query("SELECT to_regclass('campaign_presentation_versions') IS NOT NULL AS ok"))[0]?.ok)return {items:[]};
- const items=await query(`SELECT v.id,v.version,v.site_config,v.created_at,u.full_name AS published_by
-  FROM campaign_presentation_versions v LEFT JOIN users u ON u.id=v.published_by WHERE v.event_id=:id ORDER BY v.version DESC LIMIT 50`,{id});
- return {items};
-}
-module.exports={normalize,validateThrough,get,create,save,publish,restart,versions};
+module.exports={normalize,validateThrough,get,create,save,publish,restart};
