@@ -61,7 +61,8 @@ async function settings(transaction,schema) {
 }
 const templates = () => read('SELECT id,title,body,archived_at FROM organizer_contract_templates ORDER BY archived_at NULLS FIRST,title,id');
 async function settingsUpdate(input) {
-  if(input.required!==true) throw fail('La signature du contrat est obligatoire avant la première publication.');
+  // Signature facultative par défaut : elle ne bloque jamais la publication, sauf si l'administrateur l'exige.
+  if(typeof input.required!=='boolean') throw fail('Paramètre de signature invalide.');
   const template = input.default_template ? ref(input.default_template) : null;
   return db.transaction(async transaction=>{
     const schema=await schemaColumns(transaction);
