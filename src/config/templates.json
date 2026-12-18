@@ -31,7 +31,9 @@
     "card_motion": "lift",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "strip"
+    "stats_style": "strip",
+    "description": "Mise en page éditoriale claire, typographie raffinée.",
+    "description_en": "Light editorial layout with refined type."
   },
   {
     "id": "cinema",
@@ -65,7 +67,9 @@
     "card_motion": "zoom",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "cards"
+    "stats_style": "cards",
+    "description": "Ambiance cinéma sombre et dorée, photos en grand.",
+    "description_en": "Dark cinematic mood with large photos."
   },
   {
     "id": "minimal",
@@ -99,7 +103,9 @@
     "card_motion": "reveal",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "orbit"
+    "stats_style": "orbit",
+    "description": "Sobre et lumineux, l’essentiel au premier plan.",
+    "description_en": "Calm and bright, essentials first."
   },
   {
     "id": "arena",
@@ -133,7 +139,9 @@
     "card_motion": "spotlight",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "scoreboard"
+    "stats_style": "scoreboard",
+    "description": "Énergie de compétition, tableau de scores.",
+    "description_en": "Competitive energy with a scoreboard."
   },
   {
     "id": "gala",
@@ -167,7 +175,9 @@
     "card_motion": "none",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "strip"
+    "stats_style": "strip",
+    "description": "Soirée de gala, centré et solennel.",
+    "description_en": "Gala night, centered and formal."
   },
   {
     "id": "mosaic",
@@ -201,7 +211,9 @@
     "card_motion": "lift",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "cards"
+    "stats_style": "cards",
+    "description": "Mosaïque bleu nuit, idéale pour beaucoup de candidats.",
+    "description_en": "Midnight mosaic for large line-ups."
   },
   {
     "id": "studio",
@@ -235,7 +247,9 @@
     "card_motion": "zoom",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "orbit"
+    "stats_style": "orbit",
+    "description": "Composition asymétrique chaleureuse.",
+    "description_en": "Warm asymmetric composition."
   },
   {
     "id": "festival",
@@ -269,7 +283,9 @@
     "card_motion": "reveal",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "scoreboard"
+    "stats_style": "scoreboard",
+    "description": "Scène festival, contrastes rouges.",
+    "description_en": "Festival stage with red contrasts."
   },
   {
     "id": "corporate",
@@ -303,7 +319,9 @@
     "card_motion": "spotlight",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "strip"
+    "stats_style": "strip",
+    "description": "Institutionnel et sobre, bleu marine.",
+    "description_en": "Corporate and restrained navy."
   },
   {
     "id": "community",
@@ -337,7 +355,9 @@
     "card_motion": "none",
     "show_gallery": true,
     "show_countdown": true,
-    "stats_style": "cards"
+    "stats_style": "cards",
+    "description": "Communautaire, vert émeraude accueillant.",
+    "description_en": "Welcoming emerald community feel."
   },
   {
     "id": "prestige",
@@ -375,6 +395,241 @@
     "hero_gradient_enabled": true,
     "hero_gradient_from": "#174675",
     "hero_gradient_to": "#080f28",
-    "hero_gradient_angle": 360
+    "hero_gradient_angle": 360,
+    "description": "Bleu nuit et or, bannière en dégradé, cartes détaillées.",
+    "description_en": "Midnight blue and gold, gradient banner, detailed cards."
+  },
+  {
+    "id": "nordic",
+    "name": "Clarté nordique",
+    "name_en": "Nordic Clarity",
+    "background": "#f5f7fb",
+    "text": "#101828",
+    "accent": "#1d4ed8",
+    "layout": "minimal",
+    "shape": "rounded",
+    "font": "sans",
+    "secondary": "#93c5fd",
+    "shadow": "none",
+    "decoration": "plain",
+    "hero_layout": "split",
+    "card_style": "minimal",
+    "podium_style": "steps",
+    "hero_overlay": 65,
+    "cover_position": "center",
+    "show_podium": true,
+    "show_leader": true,
+    "show_categories": true,
+    "show_slogan": false,
+    "show_category_labels": false,
+    "show_vote_button": false,
+    "show_share_button": false,
+    "show_candidate_number": true,
+    "show_hero_stats": true,
+    "candidate_layout": "immersive",
+    "candidate_background": true,
+    "card_motion": "reveal",
+    "show_gallery": true,
+    "show_countdown": true,
+    "stats_style": "orbit",
+    "description": "Blanc froid, bleu vif, cartes à contour et boutons pilule.",
+    "description_en": "Cool white, vivid blue, outlined cards and pill buttons.",
+    "style": {
+      "card": {
+        "bg": "#ffffff",
+        "border_width": 1,
+        "border_color": "#d0d5dd",
+        "radius": 16,
+        "shadow": "none"
+      },
+      "button": {
+        "variant": "solid",
+        "shape": "pill",
+        "size": "md"
+      },
+      "type": {
+        "font": "geometric",
+        "title_weight": "700"
+      },
+      "layout": {
+        "gap_desktop": 20
+      }
+    }
+  },
+  {
+    "id": "sport",
+    "name": "Énergie sport",
+    "name_en": "Sport Energy",
+    "background": "#fafafa",
+    "text": "#0a0a0a",
+    "accent": "#e11d48",
+    "layout": "scoreboard",
+    "shape": "square",
+    "font": "sans",
+    "secondary": "#0a0a0a",
+    "shadow": "soft",
+    "decoration": "plain",
+    "hero_layout": "overlay-left",
+    "card_style": "poster",
+    "podium_style": "steps",
+    "hero_overlay": 65,
+    "cover_position": "center",
+    "show_podium": true,
+    "show_leader": true,
+    "show_categories": true,
+    "show_slogan": false,
+    "show_category_labels": false,
+    "show_vote_button": false,
+    "show_share_button": false,
+    "show_candidate_number": true,
+    "show_hero_stats": true,
+    "candidate_layout": "split-left",
+    "candidate_background": false,
+    "card_motion": "spotlight",
+    "show_gallery": true,
+    "show_countdown": true,
+    "stats_style": "scoreboard",
+    "description": "Fond clair, noir et rouge électrique, titres condensés.",
+    "description_en": "Light base, black and electric red, condensed titles.",
+    "style": {
+      "card": {
+        "radius": 0,
+        "shadow": "soft",
+        "border_width": 0
+      },
+      "button": {
+        "variant": "solid",
+        "shape": "square",
+        "size": "lg"
+      },
+      "type": {
+        "font": "condensed",
+        "title_weight": "900",
+        "title_scale": 115
+      },
+      "badge": {
+        "bg": "#e11d48",
+        "text": "#ffffff",
+        "shape": "square"
+      },
+      "motion": {
+        "effect": "rise"
+      }
+    }
+  },
+  {
+    "id": "blush",
+    "name": "Pastel élégance",
+    "name_en": "Pastel Elegance",
+    "background": "#fff6f8",
+    "text": "#3b0a24",
+    "accent": "#be185d",
+    "layout": "asymmetric",
+    "shape": "arch",
+    "font": "serif",
+    "secondary": "#f9a8d4",
+    "shadow": "soft",
+    "decoration": "glow",
+    "hero_layout": "overlay-center",
+    "card_style": "detailed",
+    "podium_style": "editorial",
+    "hero_overlay": 65,
+    "cover_position": "center",
+    "show_podium": true,
+    "show_leader": true,
+    "show_categories": true,
+    "show_slogan": false,
+    "show_category_labels": false,
+    "show_vote_button": false,
+    "show_share_button": false,
+    "show_candidate_number": true,
+    "show_hero_stats": true,
+    "candidate_layout": "split-left",
+    "candidate_background": false,
+    "card_motion": "zoom",
+    "show_gallery": true,
+    "show_countdown": true,
+    "stats_style": "orbit",
+    "description": "Rose poudré et prune, typographie élégante, idéal beauté et mode.",
+    "description_en": "Powder pink and plum, elegant type, ideal for beauty and fashion.",
+    "style": {
+      "card": {
+        "bg": "#ffffff",
+        "radius": 28,
+        "shadow": "soft",
+        "border_width": 0
+      },
+      "button": {
+        "variant": "soft",
+        "shape": "pill",
+        "size": "md"
+      },
+      "type": {
+        "font": "elegant",
+        "title_weight": "600"
+      },
+      "motion": {
+        "effect": "fade"
+      }
+    }
+  },
+  {
+    "id": "sunrise",
+    "name": "Magazine solaire",
+    "name_en": "Sunrise Magazine",
+    "background": "#fbf3e4",
+    "text": "#1c2a1e",
+    "accent": "#b45309",
+    "layout": "banner",
+    "shape": "landscape",
+    "font": "serif",
+    "secondary": "#14532d",
+    "shadow": "dramatic",
+    "decoration": "mesh",
+    "hero_layout": "split",
+    "card_style": "poster",
+    "podium_style": "spotlight",
+    "hero_overlay": 65,
+    "cover_position": "center",
+    "show_podium": true,
+    "show_leader": true,
+    "show_categories": true,
+    "show_slogan": false,
+    "show_category_labels": false,
+    "show_vote_button": false,
+    "show_share_button": false,
+    "show_candidate_number": true,
+    "show_hero_stats": true,
+    "candidate_layout": "split-right",
+    "candidate_background": false,
+    "card_motion": "reveal",
+    "show_gallery": true,
+    "show_countdown": true,
+    "stats_style": "scoreboard",
+    "description": "Ocre et vert profond, couverture en bandeau, esprit magazine.",
+    "description_en": "Ochre and deep green, banner cover, magazine spirit.",
+    "style": {
+      "card": {
+        "radius": 6,
+        "shadow": "deep",
+        "border_width": 0
+      },
+      "button": {
+        "variant": "outline",
+        "shape": "rounded",
+        "size": "md"
+      },
+      "type": {
+        "font": "editorial",
+        "title_weight": "800",
+        "title_scale": 110
+      },
+      "podium": {
+        "color": "#14532d"
+      },
+      "motion": {
+        "effect": "stagger"
+      }
+    }
   }
 ]

@@ -1,0 +1,7 @@
+# STUDIO-08 — Bibliothèque de modèles (suite de STUDIO-07quinquies)
+- Catalogue existant (11 modèles, surtout sombres et dorés) conservé ; « Prestige doré » inchangé (description ajoutée). 4 nouveaux modèles distincts : Clarté nordique, Énergie sport, Pastel élégance, Magazine solaire, avec styles de composants STUDIO-04 (cartes, boutons, typographie, badges, podium, animations, espacements). Description FR/EN pour les 15 modèles, catalogues API et site identiques, tous validés par l'API.
+- Groupe « Modèles » des deux studios : miniature dessinée à partir des vraies valeurs, nom, description, « Aperçu » plein écran avant application, « Appliquer » au brouillon (aucune publication).
+- Application = apparence seule : textes, galerie, son, image mobile de bannière et titres de sections conservés ; candidats, partenaires, catégories, votes, tarifs et finances hors configuration visuelle.
+- Modèles privés : migration additive `user-presentation-templates.sql` **appliquée** (vide, 17 campagnes avant/après). Enregistrer l'apparence actuelle (contenus retirés), renommer, dupliquer, supprimer (suppression logique, aucune campagne liée), 100 max, isolés par utilisateur.
+- Contrôles : application (contenus conservés), API en transaction annulée (contenu retiré, copie, renommage, 404 pour un autre utilisateur, suppression, 0 ligne conservée), validation des 15 modèles, ESLint. **Non fait** : captures 390/1280 clair/sombre.
+- Déployer l'API avant le site.
