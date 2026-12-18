@@ -49,6 +49,18 @@ function settings(input) {
   const overlay=input.hero_overlay??template.hero_overlay;
   if(!Number.isInteger(overlay)||overlay<35||overlay>85)throw invalid('Opacité de couverture invalide');
   result.hero_overlay=overlay;
+  // Bannière facultative : absente, le rendu du modèle reste inchangé.
+  if (input.banner !== undefined && input.banner !== null) {
+    const b = input.banner, int = (v, min, max, d) => v === undefined ? d : (Number.isInteger(v) && v >= min && v <= max ? v : (() => { throw invalid('Réglage de bannière invalide'); })());
+    const one = (v, allowed, d) => v === undefined ? d : (allowed.includes(v) ? v : (() => { throw invalid('Réglage de bannière invalide'); })());
+    if (typeof b !== 'object' || Array.isArray(b)) throw invalid('Réglage de bannière invalide');
+    if (b.overlay_color !== undefined && !/^#[a-f0-9]{6}$/i.test(b.overlay_color)) throw invalid('Couleur du voile invalide');
+    result.banner = { zoom: int(b.zoom, 100, 300, 100), x: int(b.x, 0, 100, 50), y: int(b.y, 0, 100, 50),
+      height: one(b.height, ['compact', 'standard', 'tall', 'full'], 'standard'), align: one(b.align, ['left', 'center', 'right'], 'left'),
+      valign: one(b.valign, ['top', 'center', 'bottom'], 'center'), overlay_color: b.overlay_color || '#000000',
+      overlay_opacity: b.overlay_opacity === null || b.overlay_opacity === undefined ? null : int(b.overlay_opacity, 0, 100, null),
+      mobile_image_url: b.mobile_image_url ? safeUrl(b.mobile_image_url, 'Image mobile de bannière') : null };
+  }
   result.header_text = text(input.header_text ?? '', 240, 'Texte d’accueil');
   result.footer_text = text(input.footer_text ?? '', 500, 'Pied de page');
   if (input.gallery !== undefined && (!Array.isArray(input.gallery) || input.gallery.length > 30)) throw invalid('Maximum 30 images dans la galerie');
