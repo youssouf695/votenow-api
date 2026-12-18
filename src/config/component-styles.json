@@ -1,25 +1,196 @@
 {
   "schema": {
-    "card": {"bg": ["color"], "border_color": ["color"], "border_width": ["int", 0, 6], "radius": ["int", 0, 40], "shadow": ["enum", ["none", "soft", "deep", "glow"]]},
-    "photo": {"ratio": ["enum", ["square", "portrait", "landscape", "tall"]], "zoom": ["int", 100, 200], "x": ["int", 0, 100], "y": ["int", 0, 100]},
-    "button": {"bg": ["color"], "text": ["color"], "shape": ["enum", ["square", "rounded", "pill"]], "size": ["enum", ["sm", "md", "lg"]], "variant": ["enum", ["solid", "outline", "soft"]]},
-    "type": {"font": ["enum", ["modern", "editorial", "elegant", "geometric", "condensed"]], "title_scale": ["int", 80, 140], "title_weight": ["enum", ["500", "600", "700", "800", "900"]], "title_color": ["color"], "body_color": ["color"]},
-    "badge": {"bg": ["color"], "text": ["color"], "shape": ["enum", ["square", "rounded", "pill"]]},
-    "podium": {"color": ["color"]},
-    "motion": {"effect": ["enum", ["none", "fade", "rise", "zoom", "stagger"]]}
+    "card": {
+      "bg": ["color"],
+      "border_color": ["color"],
+      "border_width": ["int", 0, 6],
+      "radius": ["int", 0, 40],
+      "shadow": [
+        "enum",
+        [
+          "none",
+          "soft",
+          "deep",
+          "glow"
+        ]
+      ]
+    },
+    "photo": {
+      "ratio": [
+        "enum",
+        [
+          "square",
+          "portrait",
+          "landscape",
+          "tall"
+        ]
+      ],
+      "zoom": ["int", 100, 200],
+      "x": ["int", 0, 100],
+      "y": ["int", 0, 100]
+    },
+    "button": {
+      "bg": ["color"],
+      "text": ["color"],
+      "shape": [
+        "enum",
+        ["square", "rounded", "pill"]
+      ],
+      "size": [
+        "enum",
+        ["sm", "md", "lg"]
+      ],
+      "variant": [
+        "enum",
+        ["solid", "outline", "soft"]
+      ]
+    },
+    "type": {
+      "font": [
+        "enum",
+        [
+          "modern",
+          "editorial",
+          "elegant",
+          "geometric",
+          "condensed"
+        ]
+      ],
+      "title_scale": ["int", 80, 140],
+      "title_weight": [
+        "enum",
+        [
+          "500",
+          "600",
+          "700",
+          "800",
+          "900"
+        ]
+      ],
+      "title_color": ["color"],
+      "body_color": ["color"]
+    },
+    "badge": {
+      "bg": ["color"],
+      "text": ["color"],
+      "shape": [
+        "enum",
+        ["square", "rounded", "pill"]
+      ]
+    },
+    "podium": {
+      "color": ["color"]
+    },
+    "motion": {
+      "effect": [
+        "enum",
+        [
+          "none",
+          "fade",
+          "rise",
+          "zoom",
+          "stagger"
+        ]
+      ]
+    },
+    "layout": {
+      "cols_desktop": ["int", 1, 6],
+      "cols_tablet": ["int", 1, 4],
+      "cols_mobile": ["int", 1, 2],
+      "gap_desktop": ["int", 0, 64],
+      "gap_tablet": ["int", 0, 48],
+      "gap_mobile": ["int", 0, 32],
+      "space_desktop": ["int", 16, 160],
+      "space_tablet": ["int", 16, 120],
+      "space_mobile": ["int", 8, 96]
+    }
   },
   "presets": {
     "card": [
-      ["clean", "Épurée", "Clean", {"border_width": 0, "radius": 4, "shadow": "none"}],
-      ["raised", "Élevée", "Raised", {"border_width": 0, "radius": 20, "shadow": "deep"}],
-      ["outline", "Contour", "Outline", {"border_width": 2, "border_color": "#d4d4d8", "radius": 12, "shadow": "none"}],
-      ["gold", "Cadre doré", "Gold frame", {"border_width": 2, "border_color": "#ffd278", "radius": 18, "shadow": "glow"}]
+      [
+        "clean",
+        "Épurée",
+        "Clean",
+        {
+          "border_width": 0,
+          "radius": 4,
+          "shadow": "none"
+        }
+      ],
+      [
+        "raised",
+        "Élevée",
+        "Raised",
+        {
+          "border_width": 0,
+          "radius": 20,
+          "shadow": "deep"
+        }
+      ],
+      [
+        "outline",
+        "Contour",
+        "Outline",
+        {
+          "border_width": 2,
+          "border_color": "#d4d4d8",
+          "radius": 12,
+          "shadow": "none"
+        }
+      ],
+      [
+        "gold",
+        "Cadre doré",
+        "Gold frame",
+        {
+          "border_width": 2,
+          "border_color": "#ffd278",
+          "radius": 18,
+          "shadow": "glow"
+        }
+      ]
     ],
     "button": [
-      ["solid", "Plein", "Solid", {"variant": "solid", "shape": "rounded", "size": "md"}],
-      ["pill", "Pilule", "Pill", {"variant": "solid", "shape": "pill", "size": "lg"}],
-      ["outline", "Contour", "Outline", {"variant": "outline", "shape": "rounded", "size": "md"}],
-      ["soft", "Doux", "Soft", {"variant": "soft", "shape": "pill", "size": "md"}]
+      [
+        "solid",
+        "Plein",
+        "Solid",
+        {
+          "variant": "solid",
+          "shape": "rounded",
+          "size": "md"
+        }
+      ],
+      [
+        "pill",
+        "Pilule",
+        "Pill",
+        {
+          "variant": "solid",
+          "shape": "pill",
+          "size": "lg"
+        }
+      ],
+      [
+        "outline",
+        "Contour",
+        "Outline",
+        {
+          "variant": "outline",
+          "shape": "rounded",
+          "size": "md"
+        }
+      ],
+      [
+        "soft",
+        "Doux",
+        "Soft",
+        {
+          "variant": "soft",
+          "shape": "pill",
+          "size": "md"
+        }
+      ]
     ]
   }
 }
