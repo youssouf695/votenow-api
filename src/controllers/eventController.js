@@ -513,16 +513,15 @@ exports.deleteCandidate = async (req, res) => {
 
 exports.getPublicEvents = async (req, res) => {
   try {
-    const { buildPublicQuery, publicStatus } = require('../services/publicCampaigns');
-    const { where, page, limit } = buildPublicQuery(req.query);
-    const events = await Event.findAndCountAll({
-      where,
-      include: [{ model: User, as: 'organizer', attributes: ['id', 'full_name'] }],
-      order: [['created_at', 'DESC']], limit, offset: (page - 1) * limit,
-    });
+    const { publicStatus, publicPage } = require('../services/publicCampaigns');
+    const now = new Date();
+    const events = await publicPage(Event, req.query, now);
     res.json({
-      events: events.rows.map(row => { const data = publicResults.publicEvent(row); return { ...data, display_status: publicStatus(data) }; }),
-      total: events.count, page, totalPages: Math.ceil(events.count / limit),
+      events: events.rows.map(row => {
+        const { active_before, ...data } = publicResults.publicEvent(row);
+        return { ...data, display_status: publicStatus(data, now) };
+      }),
+      total: events.count, page: events.page, totalPages: events.totalPages,
     });
   } catch (error) {
     res.status(error.status || 500).json({ error: error.status ? error.message : 'Liste des campagnes indisponible' });
