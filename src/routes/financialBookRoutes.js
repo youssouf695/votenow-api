@@ -23,8 +23,8 @@ router.get('/',run(async ({query}) => {
       (kind && (typeof kind !== 'string' || !/^[a-z_]{1,40}$/.test(kind))) ||
       (provider && (typeof provider !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(provider))) ||
       !Number.isInteger(page) || page < 1 || page > 100000) throw invalid();
-  const scope = `($1::date IS NULL OR financial_book.recorded_at >= ($1::date::timestamp AT TIME ZONE 'UTC'))
-    AND ($2::date IS NULL OR financial_book.recorded_at < (($2::date+1)::timestamp AT TIME ZONE 'UTC'))
+  const scope = `($1::date IS NULL OR financial_book.recorded_at >= ($1::date::timestamp AT TIME ZONE 'Africa/Douala'))
+    AND ($2::date IS NULL OR financial_book.recorded_at < (($2::date+1)::timestamp AT TIME ZONE 'Africa/Douala'))
     AND ($3::text IS NULL OR kind=$3) AND ($4::text IS NULL OR provider_code=$4)`;
   const filters = [from||null,to||null,kind||null,provider||null];
   return db.transaction({isolationLevel:'REPEATABLE READ',readOnly:true},async transaction => {
