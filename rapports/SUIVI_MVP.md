@@ -22,6 +22,7 @@ Légende : [x] terminé, [~] en cours, [ ] à venir, [?] en attente d'une décis
 - [x] Page Tarifs retirée (l'ancienne adresse renvoie vers la page Fonctionnalités)
 - [x] Relief : un bloc coloré dominant par écran, vraies bordures, espaces entre les blocs, statistiques comprises
 - [x] Squelettes à la place de « Chargement… »
+- [x] Solde disponible de l'organisateur : couleur crème d'origine remise à sa demande (l'administrateur garde le bleu nuit)
 - [x] Contrôle en 1280 et 390, clair et sombre : aucun débordement (écran Contrats de l'administrateur non contrôlé visuellement)
 
 ## 3. Profils
@@ -34,6 +35,11 @@ Légende : [x] terminé, [~] en cours, [ ] à venir, [?] en attente d'une décis
 - [x] Votes par moyen de paiement, par campagne et par type, avec filtres et comparaison
 - [x] Autres écrans repris un par un
 - [x] Retrait des gains de VoteNow : codé, relu, testé sur une base locale, tables installées, désactivé pour tous
+- [~] Suivi de l'activité, accord donné sur le principe, maquette à valider avant le code
+  - Vue d'ensemble : transactions traitées, taux de réussite, campagnes en cours, nouveaux organisateurs, voyant de santé
+  - En-tête : nouveaux utilisateurs, nouvelles campagnes, messages avec « Plainte », alertes ; tout dans la cloche sur téléphone
+  - Page « Santé du système » avec journal des actions sensibles
+  - Écran Transactions : nombre de transactions, réussies, échouées, en attente, filtre par type
 - [ ] Activer le retrait des gains pour le responsable (commande lancée par lui)
 - [ ] Faire un premier vrai retrait d'un petit montant (jamais essayé avec un vrai prestataire)
 - [ ] Rapprocher les 5 paiements au résultat inconnu (210 315 FCFA) : ils bloquent le retrait des gains
@@ -53,7 +59,7 @@ Tout peut être changé.
 - Chiffre d'affaires = commissions et frais facturés ; la part qui reste à VoteNow est affichée dans le même bloc.
 - Dates des filtres financiers en heure du Cameroun.
 - Badges en double retirés de l'accueil ; recherche dans Mes campagnes seulement au-delà de 6 campagnes.
-- Bloc dominant toujours bleu nuit et or, fond de page légèrement teinté pour détacher les cartes.
+- Bloc dominant bleu nuit et or (sauf le solde de l'organisateur, resté crème), fond de page légèrement teinté pour détacher les cartes.
 - « Statistiques » devient « Statistiques détaillées » côté administrateur, pour ne pas la confondre avec la vue d'ensemble.
 
 Sécurité
