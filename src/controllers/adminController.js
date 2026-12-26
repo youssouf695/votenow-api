@@ -316,9 +316,10 @@ exports.getEventDetails = async (req, res) => {
     const event = await Event.findByPk(req.params.eventId, {
       attributes: ['id', 'organizer_id', 'slug', 'title', 'description', 'status', 'archived_at', 'created_at',
         'starts_at', 'ends_at', 'vote_price_fcfa', 'total_votes', 'total_collected'],
-      include: [{ model: User, as: 'organizer', attributes: ['id', 'full_name', 'email'] }]
+      include: [{ model: User, as: 'organizer', attributes: ['id', 'full_name', 'email', 'role'] }]
     });
     if (!event) return res.status(404).json({ error: 'Campagne introuvable' });
+    event.setDataValue('control', (await campaignControl.forEvents([event.id])).get(event.id) || null);
     const bind=[event.id], options={bind,type:sequelize.QueryTypes.SELECT};
     const supplementSchema=require('../services/commercialSupplementSchema');
     const supplementState=await supplementSchema.inspect();

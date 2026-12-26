@@ -5,6 +5,7 @@ DROP TRIGGER IF EXISTS users_never_deleted ON users;
 DROP FUNCTION IF EXISTS vn_guard_frozen_funds();
 DROP FUNCTION IF EXISTS vn_guard_controlled_campaign();
 DROP FUNCTION IF EXISTS vn_guard_user_delete();
+DROP FUNCTION IF EXISTS vn_unfrozen_global(uuid);
 DROP FUNCTION IF EXISTS vn_frozen_unallocated(uuid);
 DROP FUNCTION IF EXISTS vn_campaign_frozen(uuid);
 DO $$ BEGIN

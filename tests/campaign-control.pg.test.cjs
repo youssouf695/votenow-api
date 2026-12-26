@@ -2,7 +2,7 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
-const {skip,db,rows,one,put,script,local,user,campaign,vote,stamp}=require('./support/localDatabase.cjs');
+const {skip,db,rows,one,seed,put,script,local,user,campaign,vote,stamp}=require('./support/localDatabase.cjs');
 let control,funds,access,conversations,admin;
 const choice={reason_code:'photos',message:'Merci de remplacer les photos.'};
 const event=id=>one('SELECT status::text AS status,archived_at FROM events WHERE id=$1',[id]);
@@ -25,7 +25,7 @@ test('désactiver retire la campagne, gèle son argent et prévient l’organisa
  await assert.rejects(act(c.id,'disable',{reason_code:'photos'}),{status:400});
  await assert.rejects(act(c.id,'disable',{reason_code:'toString',message:'abc'}),{status:400});
  const view=await act(c.id,'disable',choice);
- assert.equal(view.control.state,'disabled');assert.equal(view.control.funds,'frozen');assert.equal(view.money.available,8500);
+ assert.equal(view.control.state,'disabled');assert.equal(view.control.funds,'frozen');assert.equal(view.money.remaining,8500);
  assert.equal((await event(c.id)).status,'paused');
  const state=await funds.positions(owner.id);
  assert.equal(state.campaigns[0].available,0);assert.equal(state.frozen_total,8500);assert.equal(state.global,0);
@@ -50,8 +50,19 @@ test('les anciens gains restés dans le solde global sont gelés, pas ceux des a
  assert.equal(state.global,1700);assert.equal(state.frozen_total,8500);
  await assert.rejects(withdraw(owner,1701),/frozen/);
  await withdraw(owner,1700);
+ assert.deepEqual((({remaining,withdrawn,shared})=>({remaining,withdrawn,shared}))((await control.detail(a.id)).money),{remaining:8500,withdrawn:0,shared:8500});
  await act(a.id,'release');
  assert.equal((await funds.positions(owner.id)).frozen_total,0);
+});
+
+test('une demande réservée avant la désactivation ne part pas avec l’argent gelé',{skip},async()=>{
+ const owner=await user(),a=await campaign(owner);await vote(a,10000,{isolated:false});
+ const [{id}]=await withdraw(owner,8000);
+ await seed('UPDATE users SET balance_fcfa=balance_fcfa-8000 WHERE id=$1',[owner.id]);
+ await act(a.id,'disable',choice);
+ await assert.rejects(require('../src/services/withdrawalProcessing').processWithdrawal(id,'approve',admin),{code:'CAMPAIGN_FUNDS_FROZEN'});
+ for(const status of ['processing','done'])await assert.rejects(rows('UPDATE withdrawals SET status=$2 WHERE id=$1',[id,status]),/frozen/);
+ await act(a.id,'enable');await rows("UPDATE withdrawals SET status='processing' WHERE id=$1",[id]);
 });
 
 test('supprimer puis restaurer : invisible, conservée, elle revient désactivée',{skip},async()=>{
@@ -87,6 +98,9 @@ test('l’organisateur supprime ce qui n’a pas d’activité ; ensuite il dema
  await assert.rejects(control.remove(owner,voted.id),{code:'CAMPAIGN_HAS_VOTES'});
  await assert.rejects(control.assertArchivable(voted.id),{code:'CAMPAIGN_HAS_VOTES'});
  await control.remove(owner,empty.id);
+ await assert.rejects(control.assertArchivable(empty.id),{status:409});
+ await assert.rejects(control.assertEndDate({id:voted.id},'2020-01-01'),{code:'CAMPAIGN_HAS_VOTES'});
+ await control.assertEndDate({id:voted.id},new Date(Date.now()+864e5));
  assert.equal((await control.detail(empty.id)).control.by,'organizer');
  await control.requestStop(owner,voted.id,{message:'Je me suis trompée de date.'});
  await assert.rejects(control.requestStop(owner,voted.id,{message:'Encore.'}),{status:409});

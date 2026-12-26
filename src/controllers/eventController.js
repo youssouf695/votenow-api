@@ -299,6 +299,7 @@ exports.updateEvent = async (req, res) => {
       if (price === event.vote_price_fcfa) delete updates.vote_price_fcfa;
       else updates.vote_price_fcfa = price;
     }
+    await require('../services/campaignControl').assertEndDate(event, updates.ends_at);
     await event.update(updates);
 
     res.json({ message: 'Événement mis à jour', event });

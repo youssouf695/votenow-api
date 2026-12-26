@@ -50,8 +50,15 @@ CREATE OR REPLACE FUNCTION vn_frozen_unallocated(owner uuid) RETURNS bigint LANG
  WHERE e.organizer_id=owner AND c.funds IN ('frozen','refunding')
   AND NOT EXISTS(SELECT 1 FROM financial_book b WHERE b.kind='campaign_allocation' AND b.source_id=p.id)
 $$;
+-- Solde global réellement libre : négatif quand une demande déjà réservée entame l'argent gelé.
+CREATE OR REPLACE FUNCTION vn_unfrozen_global(owner uuid) RETURNS bigint LANGUAGE sql STABLE SET search_path FROM CURRENT AS $$
+ SELECT (u.balance_fcfa-coalesce((SELECT sum(-(line->>'amount')::numeric) FROM events e
+   JOIN financial_book b ON true CROSS JOIN LATERAL jsonb_array_elements(b.lines) line
+   WHERE e.organizer_id=u.id AND line->>'account'='organizer_campaign_available:'||e.id::text),0)-vn_frozen_unallocated(u.id))::bigint
+ FROM users u WHERE u.id=owner
+$$;
 CREATE OR REPLACE FUNCTION vn_guard_frozen_funds() RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
-DECLARE item jsonb:=to_jsonb(NEW); amount bigint; frozen bigint; global_available numeric;
+DECLARE item jsonb:=to_jsonb(NEW); amount bigint;
 BEGIN
  IF item->>'partner_id' IS NOT NULL OR coalesce((item->>'platform')::boolean,false) THEN RETURN NEW; END IF;
  IF TG_OP='UPDATE' AND NOT (OLD.status::text='pending' AND NEW.status::text IN ('processing','done')) THEN RETURN NEW; END IF;
@@ -61,15 +68,10 @@ BEGIN
   END IF;
   RETURN NEW;
  END IF;
- IF TG_OP='UPDATE' THEN RETURN NEW; END IF;
- frozen:=vn_frozen_unallocated(NEW.organizer_id);
- IF frozen=0 THEN RETURN NEW; END IF;
- amount:=coalesce(item->>'amount_fcfa',item->>'amount')::bigint;
- SELECT u.balance_fcfa-coalesce((SELECT sum(-(line->>'amount')::numeric) FROM events e
-   JOIN financial_book b ON true CROSS JOIN LATERAL jsonb_array_elements(b.lines) line
-   WHERE e.organizer_id=u.id AND line->>'account'='organizer_campaign_available:'||e.id::text),0)
-  INTO global_available FROM users u WHERE u.id=NEW.organizer_id;
- IF global_available-frozen<amount THEN
+ IF vn_frozen_unallocated(NEW.organizer_id)=0 THEN RETURN NEW; END IF;
+ -- À l'envoi, le montant est déjà sorti du solde : il suffit que l'argent gelé reste couvert.
+ amount:=CASE WHEN TG_OP='UPDATE' THEN 0 ELSE coalesce(item->>'amount_fcfa',item->>'amount')::bigint END;
+ IF vn_unfrozen_global(NEW.organizer_id)<amount THEN
   RAISE EXCEPTION 'Campaign funds frozen' USING ERRCODE='23514',CONSTRAINT='campaign_funds_frozen';
  END IF;
  RETURN NEW;

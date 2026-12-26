@@ -145,9 +145,19 @@ async function requestStop(user,id,input){
 }
 // Un brouillon ou une campagne sans vote se supprime ; une campagne terminée s'archive.
 async function assertArchivable(id,transaction){
+ if(await one("SELECT 1 FROM campaign_controls WHERE event_id=$1 AND state<>'online'",[id],transaction))
+  throw fail('Cette campagne est désactivée par VoteNow. Répondez dans la messagerie.');
  const event=await one("SELECT status::text AS status,(status='closed' OR (ends_at IS NOT NULL AND ends_at<=now())) AS finished FROM events WHERE id=$1",[id],transaction);
  if(event.finished)return;
  const used=await activity(id,transaction);
+ if(used.voted||used.pending)throw fail('Des votants ont déjà payé. Demandez l’arrêt de la campagne à VoteNow.',409,'CAMPAIGN_HAS_VOTES');
+}
+// Avancer la fin dans le passé revient à arrêter la campagne : même règle dès le premier vote.
+async function assertEndDate(event,value){
+ if(value===undefined||value===null||value==='')return;
+ const next=new Date(value).getTime(),previous=event.ends_at?new Date(event.ends_at).getTime():null;
+ if(!Number.isFinite(next)||next===previous||next>Date.now())return;
+ const used=await activity(event.id);
  if(used.voted||used.pending)throw fail('Des votants ont déjà payé. Demandez l’arrêt de la campagne à VoteNow.',409,'CAMPAIGN_HAS_VOTES');
 }
 const summary=row=>row&&(row.state!=='online'||row.stop_requested_at)?{state:row.state,by:row.actor_kind,reason_code:row.reason_code,message:row.message,
@@ -183,13 +193,7 @@ async function detail(id){
  if(!event)throw fail('Campagne introuvable.',404);
  const [row,money,account,history]=await Promise.all([
   one(`SELECT c.*,${REPLIED} AS replied FROM campaign_controls c WHERE c.event_id=$1`,[id]),
-  one(`SELECT (SELECT coalesce(sum(amount_fcfa),0)::bigint FROM payments WHERE event_id=$1 AND status='success') AS paid,
-   (SELECT coalesce(sum(commission_amount),0)::bigint FROM payments WHERE event_id=$1 AND status='success') AS commission,
-   (SELECT coalesce(sum(net_to_organizer),0)::bigint FROM payments WHERE event_id=$1 AND status='success') AS net,
-   (SELECT count(*)::int FROM payments WHERE event_id=$1 AND status='success') AS payments,
-   (SELECT count(*)::int FROM payments WHERE event_id=$1 AND status='pending') AS pending,
-   (SELECT coalesce(-sum((line->>'amount')::numeric),0)::bigint FROM financial_book b CROSS JOIN LATERAL jsonb_array_elements(b.lines) line
-     WHERE line->>'account'='organizer_campaign_available:'||$1::text) AS available`,[id]),
+  require('./campaignFunds').campaignMoney(id),
   access.read(event.organizer_id),
   q(`SELECT action,reason,details->>'message' AS message,actor_name,created_at FROM transaction_admin_actions
    WHERE entity_type='campaign' AND entity_id=$1 ORDER BY id DESC LIMIT 30`,[id])
@@ -198,7 +202,7 @@ async function detail(id){
  return {control:{state:row?.state==='deleted'?'deleted':row?.state==='disabled'||(event.status==='paused'&&!event.archived_at)?'disabled':event.status==='draft'?'draft':event.archived_at?'archived':'online',
    by:row?.actor_kind||null,reason_code:row?.reason_code||null,message:row?.message||null,funds:row?.funds||'free',conversation:row?.claim_id||null,
    stop_requested_at:row?.stop_requested_at||null,replied:row?.replied||false},
-  money:Object.fromEntries(Object.entries(money).map(([key,value])=>[key,Number(value)])),
+  money,
   account:{...account,published_campaigns:count.n},history};
 }
 
@@ -265,4 +269,4 @@ async function actOnAccount(actor,id,input){
   .catch(()=>console.warn('[account.closed]',{code:'EMAIL_UNAVAILABLE'}));
  return require('./transactionAudit').account(id);
 }
-module.exports={act,detail,remove,requestStop,assertArchivable,forEvents,deletable,hideDeleted,unavailable,actOnAccount,reasons,VISIBLE,log};
+module.exports={act,detail,remove,requestStop,assertArchivable,assertEndDate,forEvents,deletable,hideDeleted,unavailable,actOnAccount,reasons,VISIBLE,log};

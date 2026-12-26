@@ -39,4 +39,25 @@ async function available(organizerId,eventId,transaction){
  if(campaign.frozen)throw Object.assign(fail('CAMPAIGN_FUNDS_FROZEN',409),{message:FROZEN});
  return campaign.available;
 }
-module.exports={ready,positions,available};
+// Argent d'une campagne encore chez VoteNow. Les gains antérieurs à l'isolation sont dans le solde global :
+// on ne compte que ce que ce solde peut réellement couvrir.
+async function campaignMoney(eventId,transaction){
+ const [row]=await read(`WITH paid AS (
+   SELECT coalesce(sum(p.amount_fcfa),0)::bigint AS paid,coalesce(sum(p.commission_amount),0)::bigint AS commission,coalesce(sum(p.net_to_organizer),0)::bigint AS net,
+    count(*)::int AS payments,coalesce(sum(p.net_to_organizer) FILTER(WHERE NOT EXISTS(
+     SELECT 1 FROM financial_book b WHERE b.kind='campaign_allocation' AND b.source_id=p.id)),0)::bigint AS unallocated
+   FROM payments p WHERE p.event_id=$1 AND p.status='success'
+  ), lines AS (
+   SELECT line->>'account' AS account,-sum((line->>'amount')::numeric)::bigint AS available
+   FROM financial_book b CROSS JOIN LATERAL jsonb_array_elements(b.lines) line
+   WHERE line->>'account' IN (SELECT 'organizer_campaign_available:'||s.id FROM events s JOIN events e ON e.organizer_id=s.organizer_id WHERE e.id=$1) GROUP BY 1
+  ) SELECT paid.*,(SELECT count(*)::int FROM payments WHERE event_id=$1 AND status='pending') AS pending,
+   coalesce((SELECT available FROM lines WHERE account='organizer_campaign_available:'||$1::text),0) AS isolated,
+   u.balance_fcfa-coalesce((SELECT sum(available) FROM lines),0) AS global
+  FROM paid,events e JOIN users u ON u.id=e.organizer_id WHERE e.id=$1`,[eventId],transaction);
+ const money=Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Number(value)]));
+ const shared=Math.max(0,Math.min(money.global,money.unallocated)),remaining=money.isolated+shared;
+ return {paid:money.paid,commission:money.commission,net:money.net,payments:money.payments,pending:money.pending,
+  isolated:money.isolated,shared,remaining,withdrawn:Math.max(0,money.net-remaining)};
+}
+module.exports={ready,positions,available,campaignMoney};
