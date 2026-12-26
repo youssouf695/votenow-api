@@ -3,8 +3,9 @@ const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.Que
 const number=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value===null?null:Number(value)]));
 
 // Colonnes de la part de VoteNow, calculées sur les lignes du grand livre (débit positif, crédit négatif).
+// La commission est brute : la part des partenaires, déjà débitée de ce compte au grand livre, est retirée une seule fois dans result().
 const SHARE_COLUMNS=`
-  coalesce(-sum(line.amount) FILTER(WHERE line.account='commercial_commission'),0) AS commission,
+  coalesce(-sum(line.amount) FILTER(WHERE line.account='commercial_commission' AND b.kind<>'partner_commission_accrual'),0) AS commission,
   coalesce(-sum(line.amount) FILTER(WHERE line.account='commercial_supplement'),0) AS supplement,
   coalesce(-sum(line.amount) FILTER(WHERE line.account='payment_fee'),0) AS payment_fees,
   coalesce(sum(line.amount) FILTER(WHERE line.account='collection_cost'),0) AS collection_cost,
