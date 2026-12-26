@@ -6,6 +6,7 @@ const path = require('node:path');
 const { classifyFailure, publicFailure } = require('../src/services/paymentFailure');
 const Op = Object.fromEntries(['or','and','in','gt','lte'].map(k => [k, Symbol(k)]));
 function load(file, dependencies) {
+  dependencies['./operationKinds']=require('../src/services/operationKinds');
   dependencies['./walletCredit']=require('../src/services/walletCredit');
   dependencies['./sponsoredPayout']={POLICY:'votenow_pays_v1'};
   const module = { exports: {} };

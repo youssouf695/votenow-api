@@ -35,7 +35,7 @@ test('balayage KPay : consultation de chaque opération, sans chevauchement',asy
   return load.call(this,name,...rest);
  };
  try{delete require.cache[file];const {sweep}=require(file);await Promise.all([sweep(),sweep()])}finally{Module._load=load;delete require.cache[file]}
- assert.deepEqual(seen,['a','b']);assert.match(sql,/'kpay'\)='kpay'/);assert.doesNotMatch(sql,/PAYOUT/);
+ assert.deepEqual(seen,['a','b']);assert.match(sql,/'kpay'\)='kpay'/);assert.doesNotMatch(sql,/kind[^)]*'PAYOUT'/);
 });
 // Tables temporaires propres à chaque connexion : aucune donnée de la base n'est lue ni modifiée.
 const pg={skip:!process.env.PENDING_PAYMENT_PG};

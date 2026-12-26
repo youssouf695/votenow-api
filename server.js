@@ -68,7 +68,8 @@ async function startServer() {
         const results=await Promise.allSettled([
           require('./src/services/withdrawalProcessing').sweep(),
           require('./src/services/withdrawalReview').notify(),
-          require('./src/services/financialClaims').notify()
+          require('./src/services/financialClaims').notify(),
+          require('./src/services/campaignRefund').sweep()
         ]);
         if(results.some(task=>task.status==='rejected'))console.warn('[withdrawal.queue] unavailable');
       }finally{withdrawalSweep=false;}

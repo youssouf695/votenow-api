@@ -27,12 +27,14 @@ async function positions(organizerId,transaction){
  const [held]=await read('SELECT vn_frozen_unallocated($1) AS amount',[organizerId],transaction);
  const frozenGlobal=Math.min(global,Number(held.amount));
  const list=campaigns.map(({deleted,...row})=>({...row,available:row.frozen?0:Number(row.available),frozen_amount:row.frozen?Number(row.available):0,deleted:Boolean(deleted)}));
- return {global:global-frozenGlobal,frozen_total:frozenGlobal+list.reduce((sum,row)=>sum+row.frozen_amount,0),
+ const debt=await require('./organizerDebts').outstanding(organizerId,transaction);
+ return {global:global-frozenGlobal,debt,frozen_total:frozenGlobal+list.reduce((sum,row)=>sum+row.frozen_amount,0),
   campaign_isolation_ready:await ready(transaction),
   campaigns:list.filter(row=>!row.deleted||row.available>0).map(({deleted,...row})=>row)};
 }
 async function available(organizerId,eventId,transaction){
  const state=await positions(organizerId,transaction);
+ if(state.debt)throw Object.assign(fail('ORGANIZER_DEBT',409),{message:'Vos gains règlent d’abord le remboursement des votants d’une campagne.'});
  if(!eventId)return state.global;
  const campaign=state.campaigns.find(row=>row.id===eventId);
  if(!campaign)throw fail('CAMPAIGN_FUNDS_NOT_FOUND',404);
@@ -45,7 +47,8 @@ async function campaignMoney(eventId,transaction){
  const [row]=await read(`WITH paid AS (
    SELECT coalesce(sum(p.amount_fcfa),0)::bigint AS paid,coalesce(sum(p.commission_amount),0)::bigint AS commission,coalesce(sum(p.net_to_organizer),0)::bigint AS net,
     count(*)::int AS payments,coalesce(sum(p.net_to_organizer) FILTER(WHERE NOT EXISTS(
-     SELECT 1 FROM financial_book b WHERE b.kind='campaign_allocation' AND b.source_id=p.id)),0)::bigint AS unallocated
+     SELECT 1 FROM financial_book b WHERE b.kind='campaign_allocation' AND b.source_id=p.id)
+     AND NOT EXISTS(SELECT 1 FROM campaign_refund_items i WHERE i.payment_id=p.id)),0)::bigint AS unallocated
    FROM payments p WHERE p.event_id=$1 AND p.status='success'
   ), lines AS (
    SELECT line->>'account' AS account,-sum((line->>'amount')::numeric)::bigint AS available

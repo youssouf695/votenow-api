@@ -177,6 +177,7 @@ router.get('/events/:eventId', [param('eventId').isUUID()], adminController.getE
 
 router.get('/events/:eventId/control', adminController.getCampaignControl);
 router.post('/events/:eventId/control', controlLimit, adminController.campaignControl);
+router.get('/events/:eventId/refund/transfers', [param('eventId').isUUID()], adminController.getRefundTransfers);
 
 router.put('/events/:eventId', [
   param('eventId').isUUID(),

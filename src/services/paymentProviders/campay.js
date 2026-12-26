@@ -1,6 +1,7 @@
 const axios=require('axios');
 const jwt=require('jsonwebtoken');
 const {normalizePhone}=require('../kpayAmounts');
+const {outgoing}=require('../operationKinds');
 
 const networks={mtn_momo:'MTN',orange_money:'ORANGE'};
 const sessions=new Map();
@@ -54,7 +55,7 @@ function railFor(route,phone){
 function normalize(route,data,operation){
  if(!data||!uuid(data.reference))throw unavailable();
  const config=settings(route);
- const payout=operation.kind==='PAYOUT';
+ const payout=outgoing(operation.kind);
  if(data.endpoint!==(payout?'withdraw':'collect'))throw unavailable();
  const prefix=payout?null:numeric(data.app_amount);
  const amount=numeric(data.amount);

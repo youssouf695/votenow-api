@@ -12,7 +12,8 @@ const SHARE_COLUMNS=`
   coalesce(sum(line.amount) FILTER(WHERE line.account='collection_cost'),0) AS collection_cost,
   coalesce(sum(line.amount) FILTER(WHERE line.account='payout_cost' AND EXISTS(
     SELECT 1 FROM jsonb_to_recordset(b.lines) AS other(account text,amount numeric)
-    WHERE other.account='provider_outflow')),0) AS payout_cost`;
+    WHERE other.account='provider_outflow')),0)
+   +coalesce(sum(line.amount) FILTER(WHERE line.account='refund_fee_recovery'),0) AS payout_cost`;
 const LINES='financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) AS line(account text,amount numeric)';
 
 // Ce qui reste à VoteNow après les frais des prestataires et la part des partenaires.
@@ -22,16 +23,17 @@ function result(share,partners){
   return {...share,gross,costs,partners,net:gross-costs-partners};
 }
 
-// L'argent des autres : organisateurs, partenaires et porteurs de VoteNow Card.
+// L'argent des autres : organisateurs, partenaires, porteurs de VoteNow Card et votants à rembourser.
 async function owed(transaction){
   const [row]=await read(`SELECT
     (SELECT coalesce(sum(balance_fcfa),0) FROM users WHERE balance_fcfa>0) AS organizers,
     (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE status IN ('pending','processing') AND ${notPlatform('w')}) AS withdrawals,
     (SELECT coalesce(sum(CASE kind WHEN 'accrual' THEN amount_fcfa WHEN 'release' THEN amount_fcfa WHEN 'reserve' THEN -amount_fcfa ELSE 0 END),0)
       FROM partner_commission_entries) AS partners,
-    (SELECT coalesce(sum(balance_fcfa),0) FROM wallet_accounts) AS cards`,[],transaction);
+    (SELECT coalesce(sum(balance_fcfa),0) FROM wallet_accounts) AS cards,
+    (SELECT coalesce(sum(amount_fcfa),0) FROM campaign_refund_items WHERE returned_at IS NULL) AS refunds`,[],transaction);
   const amounts=number(row);
-  return {...amounts,total:amounts.organizers+amounts.withdrawals+amounts.partners+amounts.cards};
+  return {...amounts,total:amounts.organizers+amounts.withdrawals+amounts.partners+amounts.cards+amounts.refunds};
 }
 
 module.exports={SHARE_COLUMNS,LINES,read,number,result,owed};

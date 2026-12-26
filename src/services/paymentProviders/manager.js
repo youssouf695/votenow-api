@@ -3,6 +3,7 @@ const {randomUUID} = require('node:crypto');
 const kpay = require('./kpay');
 const campay = require('./campay');
 const runtime = require('./runtime');
+const {outgoing} = require('../operationKinds');
 
 const scale = 100000000n;
 const active = () => process.env.PAYMENT_PROVIDER_MANAGER_ENABLED === 'true';
@@ -149,7 +150,7 @@ function createManager(adapters = {kpay,campay}) {
     if(!active()&&!selection)return;
     const network=operation.request_payload?.provider;
     const rail=selection?.rail||({MTN_MOMO_CMR:'mtn_momo',ORANGE_CMR:'orange_money'})[network];
-    const direction=operation.kind==='PAYOUT'?'payout':'deposit';
+    const direction=outgoing(operation.kind)?'payout':'deposit';
     const [route]=await query(`${view}
       WHERE a.environment=:environment AND c.direction=:direction AND c.rail=:rail
         AND a.provider_code=:code AND a.account_key=:accountKey
@@ -163,7 +164,7 @@ function createManager(adapters = {kpay,campay}) {
   }
   async function replaceUnsentDeposit(operation,transaction,excluded=null) {
     const original=operation.pricing_snapshot?.provider_selection;
-    if(!original||operation.kind==='PAYOUT'||operation.started_at||operation.provider_id||operation.last_event)throw unavailable();
+    if(!original||outgoing(operation.kind)||operation.started_at||operation.provider_id||operation.last_event)throw unavailable();
     const fee=operation.pricing_snapshot.votenow_payment_fee_fcfa??0;
     const choice=await select({environment:operation.environment,direction:'deposit',
       amount:operation.expected_amount-fee,rail:original.rail,phone:operation.request_payload.phoneNumber,
@@ -207,7 +208,7 @@ const list = async () => {
         ON a.provider_code=coalesce(o.pricing_snapshot#>>'{provider_selection,provider_code}','kpay')
         AND a.account_key=coalesce(o.pricing_snapshot#>>'{provider_selection,account_key}','default')
         AND a.environment=o.environment
-      WHERE o.status='COMPLETED' AND o.kind IN ('DEPOSIT','WALLET_TOPUP','PAYOUT')
+      WHERE o.status='COMPLETED' AND o.kind IN ('DEPOSIT','WALLET_TOPUP','PAYOUT','VOTE_REFUND')
       GROUP BY a.id,2`)
   ]);
   const activityByAccount=new Map();

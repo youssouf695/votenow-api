@@ -20,12 +20,12 @@ async function providers(){
 // rouge : de l'argent manque ou aucun prestataire ne répond ; orange : un point à vérifier ; vert : normal.
 async function status(){
  const [counts]=await read(`SELECT
-   (SELECT count(*) FROM kpay_operations WHERE environment='production' AND kind<>'PAYOUT' AND status IN ${BLOCKED}) AS blocked,
-   (SELECT coalesce(sum(expected_amount),0) FROM kpay_operations WHERE environment='production' AND kind<>'PAYOUT' AND status IN ${BLOCKED}) AS blocked_amount,
+   (SELECT count(*) FROM kpay_operations WHERE environment='production' AND kind IN ('DEPOSIT','WALLET_TOPUP') AND status IN ${BLOCKED}) AS blocked,
+   (SELECT coalesce(sum(expected_amount),0) FROM kpay_operations WHERE environment='production' AND kind IN ('DEPOSIT','WALLET_TOPUP') AND status IN ${BLOCKED}) AS blocked_amount,
    (SELECT count(*) FROM withdrawals w WHERE ${stuck}) AS stuck,
    (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE ${stuck}) AS stuck_amount,
    (SELECT count(*) FROM security_alerts WHERE status='pending') AS security,
-   (SELECT extract(epoch FROM max(created_at))::bigint FROM kpay_operations WHERE environment='production' AND kind<>'PAYOUT' AND status IN ${BLOCKED}) AS blocked_mark,
+   (SELECT extract(epoch FROM max(created_at))::bigint FROM kpay_operations WHERE environment='production' AND kind IN ('DEPOSIT','WALLET_TOPUP') AND status IN ${BLOCKED}) AS blocked_mark,
    (SELECT extract(epoch FROM max(created_at))::bigint FROM withdrawals w WHERE ${stuck}) AS stuck_mark,
    (SELECT sum(id*1000+occurrence_count)::bigint FROM security_alerts WHERE status='pending') AS security_mark`);
  const {blocked,blocked_amount,stuck:late,stuck_amount,security,blocked_mark,stuck_mark,security_mark}=number(counts);

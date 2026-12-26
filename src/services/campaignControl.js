@@ -1,6 +1,7 @@
 const db=require('../config/database');
 const access=require('./accountAccess');
 const conversations=require('./conversations');
+const refunds=require('./campaignRefund');
 const {publicationFailure,publicationMessage}=require('./organizerContracts');
 const q=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one=async(...args)=>(await q(...args))[0];
@@ -77,9 +78,10 @@ const actions={
   await removeLocked(actor,'admin',state,decision(input),transaction);
  },
  async enable(actor,{owner,event,current},input,transaction){
+  if(current?.funds==='refunding')throw fail('Les votants sont remboursés : cette campagne ne peut plus revenir en ligne.');
   if(event.archived_at||event.status!=='paused')throw fail('Cette campagne n’est pas désactivée.');
   if((await access.read(owner.id,transaction)).access!=='active')throw fail('Débloquez le compte avant de réactiver la campagne.');
-  await save(event,actor,'admin',{state:'online',funds:current?.funds==='refunding'?'refunding':'free',reason_code:null,message:null,stop_requested_at:null},transaction);
+  await save(event,actor,'admin',{state:'online',funds:'free',reason_code:null,message:null,stop_requested_at:null},transaction);
   await place(event,current?.previous_status==='closed'?'closed':'active',null,transaction);
   if(current?.claim_id)await tell(actor,owner,event,current.claim_id,null,'Votre campagne est de nouveau en ligne.',transaction);
   await log(actor,'CAMPAIGN_ENABLED','campaign',event.id,'Campagne réactivée',{},transaction);
@@ -87,7 +89,7 @@ const actions={
  async restore(actor,{owner,event,current},input,transaction){
   if(current?.state!=='deleted')throw fail('Cette campagne n’est pas supprimée.');
   // Un brouillon ou une campagne déjà archivée n'a jamais été en ligne : elle retrouve simplement son état.
-  const direct=current.previous_status==='draft'||current.previous_archived_at!==null;
+  const direct=current.funds!=='refunding'&&(current.previous_status==='draft'||current.previous_archived_at!==null);
   await save(event,actor,'admin',{state:direct?'online':'disabled',funds:current.funds==='refunding'?'refunding':direct?'free':'frozen'},transaction);
   await place(event,direct?current.previous_status:'paused',current.previous_archived_at,transaction);
   if(current.claim_id)await tell(actor,owner,event,current.claim_id,null,'Votre campagne est restaurée. Elle reste désactivée pour le moment.',transaction);
@@ -99,10 +101,25 @@ const actions={
   await save(event,actor,'admin',{state:current.state,funds:'released'},transaction);
   if(current.claim_id)await tell(actor,owner,event,current.claim_id,null,'L’argent de cette campagne est libéré : vous pouvez le retirer.',transaction);
   await log(actor,'CAMPAIGN_FUNDS_RELEASED','campaign',event.id,'Argent libéré',{},transaction);
+ },
+ async refund(actor,state,input,transaction){
+  const {owner,event,current}=state,amounts=await refunds.launch(actor,state,transaction);
+  await save(event,actor,'admin',{state:current.state,funds:'refunding'},transaction);
+  await tell(actor,owner,event,current.claim_id,`${event.title} : votants remboursés`,`Les votants de cette campagne sont remboursés.${amounts.missing?` Il manque ${amounts.missing.toLocaleString('fr-FR')} FCFA, déjà retirés : vos autres gains les règlent d’abord.`:''} Les frais d’envoi sont à votre charge.`,transaction);
+  await log(actor,'CAMPAIGN_REFUND_STARTED','campaign',event.id,'Remboursement des votants',{amount:amounts.total,payments:amounts.payments,missing:amounts.missing},transaction);
+ },
+ async refund_retry(actor,{event},input,transaction){
+  const done=await refunds.retry(actor,event.id,input,transaction);
+  await log(actor,'CAMPAIGN_REFUND_RETRIED','campaign',event.id,'Renvoi à un votant',done,transaction);
+ },
+ async refund_mark(actor,{event},input,transaction){
+  const done=await refunds.mark(actor,event.id,input,transaction);
+  await log(actor,'CAMPAIGN_REFUND_MARKED','campaign',event.id,`Votant remboursé à la main, référence ${done.reference}`,done,transaction);
  }
 };
 async function act(actor,id,input){
  if(!Object.hasOwn(actions,input.action))throw fail('Action inconnue.',400);
+ if(input.action==='refund'&&uuid(id))await refunds.prepare(actor,id);
  try{
   await db.transaction(async transaction=>actions[input.action](actor,await lock(id,transaction),input,transaction));
  }catch(error){
@@ -205,18 +222,19 @@ async function detail(id){
  if(!uuid(id))throw fail('Campagne introuvable.',404);
  const event=await one('SELECT id,organizer_id,status::text AS status,archived_at FROM events WHERE id=$1',[id]);
  if(!event)throw fail('Campagne introuvable.',404);
- const [row,money,account,history]=await Promise.all([
+ const [row,money,account,history,refund]=await Promise.all([
   one(`SELECT c.*,${REPLIED} AS replied FROM campaign_controls c WHERE c.event_id=$1`,[id]),
   require('./campaignFunds').campaignMoney(id),
   access.read(event.organizer_id),
   q(`SELECT action,reason,details->>'message' AS message,actor_name,created_at FROM transaction_admin_actions
-   WHERE entity_type='campaign' AND entity_id=$1 ORDER BY id DESC LIMIT 30`,[id])
+   WHERE entity_type='campaign' AND entity_id=$1 ORDER BY id DESC LIMIT 30`,[id]),
+  refunds.view(id)
  ]);
  const count=await one("SELECT count(*)::int AS n FROM events WHERE organizer_id=$1 AND archived_at IS NULL AND status IN ('active','closed')",[event.organizer_id]);
  return {control:{state:row?.state==='deleted'?'deleted':row?.state==='disabled'||(event.status==='paused'&&!event.archived_at)?'disabled':event.status==='draft'?'draft':event.archived_at?'archived':'online',
    by:row?.actor_kind||null,reason_code:row?.reason_code||null,message:row?.message||null,funds:row?.funds||'free',conversation:row?.claim_id||null,
    stop_requested_at:row?.stop_requested_at||null,replied:row?.replied||false},
-  money,
+  money,refund,refund_quote:!refund&&refunds.eligible(row)?await refunds.figures(id):null,
   account:{...account,published_campaigns:count.n},history};
 }
 

@@ -8,6 +8,7 @@ const withdrawalScope = require('../services/withdrawalScope');
 const { changeLocked: changeCommissionLocked } = require('../services/campaignCommission');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 const campaignControl = require('../services/campaignControl');
+const campaignRefund = require('../services/campaignRefund');
 const accountAccess = require('../services/accountAccess');
 
 
@@ -262,6 +263,7 @@ const control = action => async (req, res) => {
 exports.accountControl = control(req => campaignControl.actOnAccount(req.user, req.params.userId, req.body || {}));
 exports.getCampaignControl = control(req => campaignControl.detail(req.params.eventId));
 exports.campaignControl = control(req => campaignControl.act(req.user, req.params.eventId, req.body || {}));
+exports.getRefundTransfers = control(req => campaignRefund.transfers(req.params.eventId, req.query));
 
 
 // ==================== GESTION ÉVÉNEMENTS ====================

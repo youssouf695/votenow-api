@@ -100,7 +100,7 @@ async function fundingPositions(transaction, accountId=null,excludeWithdrawalId=
       WHERE a.environment='production' AND (:account IS NULL OR a.id=CAST(:account AS uuid))
     ), fee_entries AS (
       SELECT b.provider_account_id AS account_id,b.operation_id,
-        coalesce(-sum(l.amount) FILTER(WHERE l.account='payment_fee'),0) AS collected
+        coalesce(-sum(l.amount) FILTER(WHERE l.account='payment_fee' AND NOT EXISTS(SELECT 1 FROM campaign_refund_items i WHERE i.payment_id=b.source_id)),0) AS collected
       FROM financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) l(account text,amount numeric)
       WHERE b.kind IN ('mobile_vote','card_topup') AND b.provider_account_id IS NOT NULL
         AND (:account IS NULL OR b.provider_account_id=CAST(:account AS uuid))
@@ -150,7 +150,7 @@ async function fundingPositions(transaction, accountId=null,excludeWithdrawalId=
       LEFT JOIN LATERAL (
         SELECT coalesce(-sum(v.amount) FILTER(WHERE v.account='commercial_commission'),0) AS total
         FROM financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) v(account text,amount numeric)
-        WHERE b.kind='mobile_vote' AND b.provider_account_id=a.id
+        WHERE b.kind='mobile_vote' AND b.provider_account_id=a.id AND NOT EXISTS(SELECT 1 FROM campaign_refund_items i WHERE i.payment_id=b.source_id)
           AND EXISTS (SELECT 1 FROM collection_costs c
             WHERE c.account_id=a.id AND c.operation_id=b.operation_id AND c.difference=0)
       ) commissions ON true
@@ -182,7 +182,7 @@ async function checkTreasury(quote,operationId=null) {
   catch {throw unavailable();}
   const available=observed?.total;
   const [[pending]]=await db.query(`SELECT coalesce(sum(coalesce(nullif(pricing_snapshot->>'cash_required','')::numeric,expected_amount)),0) AS total FROM kpay_operations
-    WHERE kind='PAYOUT' AND status IN ('CREATED','INITIATING','PENDING','UNKNOWN','AWAITING_DETAILS','RECONCILIATION')
+    WHERE kind IN ('PAYOUT','VOTE_REFUND') AND status IN ('CREATED','INITIATING','PENDING','UNKNOWN','AWAITING_DETAILS','RECONCILIATION')
       AND pricing_snapshot#>>'{provider_selection,account_id}'=:account
       AND (:exclude IS NULL OR id<>CAST(:exclude AS uuid))
       `,{

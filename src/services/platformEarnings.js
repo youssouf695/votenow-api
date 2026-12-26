@@ -92,7 +92,8 @@ async function position(cash,transaction){
   (SELECT coalesce(sum(CASE kind WHEN 'reserve' THEN amount_fcfa WHEN 'release' THEN -amount_fcfa WHEN 'settle' THEN -amount_fcfa ELSE 0 END),0) FROM platform_earnings_entries) AS reserved,
   (SELECT coalesce(sum(CASE kind WHEN 'settle' THEN amount_fcfa WHEN 'external' THEN amount_fcfa WHEN 'external_reversal' THEN -amount_fcfa ELSE 0 END),0) FROM platform_earnings_entries) AS withdrawn,
   (SELECT coalesce(sum(amount_fcfa+coalesce((pricing_snapshot->>'provider_fee')::numeric,0)),0) FROM withdrawals
-    WHERE status='done' AND completed_at>now()-interval '2 minutes') AS just_paid`,[],transaction));
+    WHERE status='done' AND completed_at>now()-interval '2 minutes')
+   +(SELECT coalesce(sum(amount_fcfa),0) FROM campaign_refund_transfers WHERE status='done' AND completed_at>now()-interval '2 minutes') AS just_paid`,[],transaction));
  const fees=(await sponsored.fundingPositions(transaction)).reduce((sum,item)=>sum+Number(item.reserved)+Number(item.unresolved_settled),0);
  const earned=result(share,row.partners);
  // Les retraits déjà demandés ont leur frais réservé ; le reste de l'argent des autres devra encore être versé.
