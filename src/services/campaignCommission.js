@@ -46,6 +46,8 @@ async function applyInheritedEvents(transaction,organizerId=null) {
     WHERE s.singleton AND u.id=e.organizer_id AND e.commission_rate_override IS NULL
       AND (:organizer IS NULL OR e.organizer_id=:organizer)
       AND NOT EXISTS (SELECT 1 FROM organizer_contracts c WHERE c.event_id=e.id AND c.status='accepted')
+      AND (coalesce(u.commission_rate_override,s.default_rate)<=e.commission_rate
+        OR NOT EXISTS (SELECT 1 FROM payments p WHERE p.event_id=e.id AND p.status='success'))
     RETURNING e.id`,{organizer:organizerId},transaction);
 }
 async function setGlobal(actor,input) {
