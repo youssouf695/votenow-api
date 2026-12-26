@@ -144,3 +144,11 @@ test('supprimer un compte n’efface rien et reste réversible',{skip},async()=>
  await account(owner.id,'restore');
  assert.equal((await access.read(owner.id)).access,'active');
 });
+
+test('campagne supprimée : introuvable sous toutes les écritures de son identifiant',{skip},async()=>{
+ const owner=await user(),c=await campaign(owner),kept=await campaign(owner);
+ await seed("INSERT INTO campaign_controls SELECT (jsonb_populate_record(NULL::campaign_controls,$1::jsonb)).*",[JSON.stringify({event_id:c.id,state:'deleted',funds:'free',actor_kind:'admin',updated_by:owner.id,updated_at:new Date()})]);
+ const visit=id=>new Promise(done=>control.hideDeleted({user:{role:'organizer'}},{status:code=>({json:()=>done(code)})},()=>done('ok'),id));
+ for(const id of [c.id,c.id.toUpperCase(),c.id.replaceAll('-',''),`{${c.id}}`,'x'])assert.equal(await visit(id),404,id);
+ assert.equal(await visit(kept.id),'ok');
+});

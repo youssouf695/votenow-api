@@ -210,7 +210,9 @@ async function deletable(ids){
 }
 // Paramètre de route : une campagne supprimée n'existe plus que pour l'administrateur.
 async function hideDeleted(req,res,next,id){
- if(req.user?.role==='admin'||!uuid(id))return next();
+ // PostgreSQL accepte aussi un identifiant sans tirets ou entre accolades : toute autre forme est refusée.
+ if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))return res.status(404).json({error:'Campagne introuvable'});
+ if(req.user?.role==='admin')return next();
  try{
   if(await one("SELECT 1 FROM campaign_controls WHERE event_id=$1 AND state='deleted'",[id]))return res.status(404).json({error:'Campagne introuvable'});
   return next();
