@@ -41,6 +41,7 @@ exports.requestWithdrawal = async (req, res) => {
     const quote=await withdrawalQuote(amount,selected);
     if((quote.policy===sponsored.POLICY || req.body.expected_policy!==undefined) && req.body.expected_policy!==quote.policy)throw Object.assign(new Error('La politique de retrait a changé. Vérifiez le nouveau devis.'),{status:409});
     if(!Number.isInteger(req.body.expected_fee)||!Number.isInteger(req.body.expected_net)||req.body.expected_fee!==quote.fee||req.body.expected_net!==quote.net)throw Object.assign(new Error('Le tarif a changé ou le récapitulatif manque. Vérifiez le montant reçu avant de confirmer.'),{status:409});
+    const counted=await authorization.attempt(req.body.authorization_id,req.user.id);
     const result = await sequelize.transaction(async transaction => {
       const user = await User.findByPk(req.user.id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!user?.is_verified) throw Object.assign(new Error('Compte non vérifié'), { status: 403 });
@@ -66,7 +67,7 @@ exports.requestWithdrawal = async (req, res) => {
       const binding={actor_id:user.id,actor_kind:'organizer',actor_email:user.email.trim().toLowerCase(),organizer_id:user.id,amount,beneficiary_id:beneficiary.id,
         event_id:req.body.event_id||null,method,phone,full_name:beneficiary.full_name,beneficiary_verified_at:new Date(beneficiary.verified_at).toISOString(),
         fee:quote.fee,net:quote.net,fee_policy:quote.policy,pricing_snapshot:quote};
-      await authorization.consume(req.body.authorization_id,req.body.otp_code,binding,transaction);
+      await authorization.consume(req.body.authorization_id,req.body.otp_code,binding,transaction,counted);
       const withdrawal = await Withdrawal.create({ organizer_id: user.id, event_id: req.body.event_id || null,
         processing_mode,fee_policy:quote.policy,fee_fcfa:quote.fee,net_fcfa:quote.net,pricing_snapshot:quote,
         beneficiary_verified_at: beneficiary.verified_at,

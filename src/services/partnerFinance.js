@@ -64,6 +64,7 @@ async function request(user,input){
  const q=await makeQuote(user,input);
  if(input.expected_fee!==0||input.expected_net!==amount||input.expected_policy!==q.fee_policy)throw fail('Le devis a changé. Confirmez à nouveau.',409);
  const settings=await review.policy(),mode=review.mode(settings,amount);
+ const counted=await authorization.attempt(idempotency,user.id);
  withdrawal=await db.transaction(async transaction=>{
   await one('SELECT id FROM partners WHERE id=$1 FOR UPDATE',[p.id],transaction);
   const dup=await one('SELECT to_jsonb(w) AS value FROM withdrawals w WHERE w.request_key=$1 FOR UPDATE',[idempotency],transaction);if(dup)return dup.value;
@@ -73,7 +74,7 @@ async function request(user,input){
    beneficiary_verified_at,beneficiary_id,request_key,destination_name,amount_fcfa,method,destination_phone,status,requested_at,created_at,updated_at)
    VALUES($1,$2,$3,$4,$5,$6,0,$7,$8::jsonb,$9,$10,$11,$12,$13,$14,$15,'pending',clock_timestamp(),clock_timestamp(),clock_timestamp()) RETURNING *`,
    [randomUUID(),user.id,p.id,id(),mode,q.fee_policy,amount,JSON.stringify(q.pricing_snapshot),b.verified_at,b.id,idempotency,b.full_name,amount,b.method,b.phone],transaction);
-  await authorization.consume(idempotency,input.otp_code,binding(user,p,b,q),transaction);
+  await authorization.consume(idempotency,input.otp_code,binding(user,p,b,q),transaction,counted);
   await postWithdrawal(row,'reserve','partner_request',transaction);
   if(mode==='manual'&&settings.email_notifications)await review.enqueue(row.id,transaction);
   return row;

@@ -26,21 +26,21 @@ async function issue(binding,{transaction=null}={}){
  if(transaction)await persist(transaction);else await db.transaction(persist);
  return {id,code:pin,binding:bound};
 }
-function countFailure(id){
- return read('UPDATE withdrawal_authorizations SET attempts=attempts+1 WHERE id=$1 AND used_at IS NULL',[id])
-  .catch(error=>console.warn('[withdrawal.authorization]',{code:error.original?.code||'ATTEMPT_COUNT_FAILED'}));
+// L'essai est compté et enregistré avant toute vérification, hors de la transaction du retrait : un échec
+// l'annulerait sinon avec elle. À appeler avant d'ouvrir cette transaction ; sans essai compté, le code est refusé.
+async function attempt(id,actorId){
+ return Boolean(await one(`UPDATE withdrawal_authorizations SET attempts=attempts+1
+  WHERE id=$1 AND actor_id=$2 AND used_at IS NULL AND attempts<5 AND expires_at>clock_timestamp() RETURNING id`,[id,actorId]));
 }
-async function consume(id,pin,binding,transaction){
+async function consume(id,pin,binding,transaction,counted){
  const row=await one(`SELECT * FROM withdrawal_authorizations WHERE id=$1 FOR UPDATE`,[id],transaction);
  const expected=hmac('code',id,pin,stable(binding));
- const valid=row&&row.used_at==null&&new Date(row.expires_at).getTime()>Date.now()&&row.attempts<5&&
+ const valid=counted===true&&row&&row.used_at==null&&new Date(row.expires_at).getTime()>Date.now()&&
    row.actor_id===binding.actor_id&&row.actor_kind===binding.actor_kind&&row.organizer_id===binding.organizer_id&&
    constant(row.request_digest,hmac('request',stable(binding)))&&constant(row.otp_digest,expected);
  if(!valid){
-  // Hors de la transaction de l'appelant : l'échec l'annule, et l'essai ne serait jamais compté.
-  // Sans attente : cette transaction garde la ligne verrouillée jusqu'à son annulation.
-  if(row&&row.actor_id===binding.actor_id&&row.used_at==null&&row.attempts<5)countFailure(id);
-  throw fail(row?.attempts>=4?'Trop de codes incorrects. Demandez un nouveau code.':'Code invalide ou expiré.',row?.attempts>=4?429:400);
+  const exhausted=row?.actor_id===binding.actor_id&&row.attempts>=5;
+  throw fail(exhausted?'Trop de codes incorrects. Demandez un nouveau code.':'Code invalide ou expiré.',exhausted?429:400);
  }
  await read('UPDATE withdrawal_authorizations SET used_at=clock_timestamp() WHERE id=$1 AND used_at IS NULL',[id],transaction);
  return row.binding;
@@ -49,4 +49,4 @@ async function sendChallenge(challenge,user,{language='fr',kind='withdrawalAutho
  await require('../services/email').sendVerificationEmail(user.email,challenge.code,user.full_name,{kind,language,expiryMinutes:10});
 }
 async function discard(id){await read('UPDATE withdrawal_authorizations SET used_at=clock_timestamp() WHERE id=$1 AND used_at IS NULL',[id]);}
-module.exports={issue,consume,sendChallenge,discard};
+module.exports={issue,attempt,consume,sendChallenge,discard};

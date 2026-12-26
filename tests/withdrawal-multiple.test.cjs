@@ -53,7 +53,7 @@ function fixture({ balance = 10000, verified = true } = {}) {
     } },
     '../services/withdrawalAuthorization': {
       issue: async () => { const id = `otp-${++challengeSequence}`; challenges.add(id); return { id, code: '123456' }; },
-      sendChallenge: async () => {}, discard: async () => {},
+      attempt: async () => true, sendChallenge: async () => {}, discard: async () => {},
       consume: async id => { if (!challenges.delete(id)) throw fail('OTP invalide', 400); },
     },
     '../services/campaignFunds': { available: async () => available, ready: async () => true },

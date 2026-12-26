@@ -106,7 +106,7 @@ router.get('/users/:userId/withdrawal-beneficiaries',[param('userId').isUUID()],
 router.post('/users/:userId/withdrawals/authorization-code',beneficiaryBody,[
   param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),body('reason').isString().isLength({min:10,max:500})
 ],rateLimit({scope:'admin-withdrawal-otp',limit:3,seconds:3600,identify:req=>req.user.id}),adminWithdrawalController.sendInitiationCode);
-router.post('/users/:userId/withdrawals',beneficiaryBody,[
+router.post('/users/:userId/withdrawals',rateLimit({scope:'admin-withdrawal',limit:20,seconds:3600,identify:req=>req.user.id}),beneficiaryBody,[
   param('userId').isUUID(),body('amount').isInt({min:1}),body('beneficiary_id').isUUID(),body('event_id').optional().isUUID(),
   body('reason').isString().isLength({min:10,max:500}),body('authorization_id').isUUID(),body('otp_code').matches(/^\d{6}$/)
 ],adminWithdrawalController.createForOrganizer);

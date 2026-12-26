@@ -25,7 +25,7 @@ router.get('/limits',authorize('organizer'),beneficiaryQuery,withdrawalControlle
 router.get('/available-funds',authorize('organizer'),withdrawalController.getAvailableFunds);
 
 // Routes pour organisateurs uniquement
-router.post('/', authorize('organizer'), beneficiaryBody, [
+router.post('/', authorize('organizer'), rateLimit({scope:'withdrawal-request',limit:20,seconds:3600,identify:req=>req.user.id}), beneficiaryBody, [
   body('amount').isInt({ min: 1 }).withMessage('Montant invalide'),
   body('beneficiary_id').isUUID().withMessage('Sélectionnez un bénéficiaire validé'),
   body('request_id').optional().isUUID(),

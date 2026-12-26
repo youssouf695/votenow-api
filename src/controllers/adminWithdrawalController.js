@@ -55,6 +55,7 @@ exports.createForOrganizer=async(req,res)=>{try{
   const quote=await asQuote(amount,recipient),eventId=req.body.event_id||null;
   const limits=await sponsored.limits(recipient.method);if(amount<limits.minimum||amount>limits.maximum)throw fail('Montant hors des limites effectives du prestataire.',422);
  const bound=binding(req.user,organizer,recipient,amount,eventId,reason,quote);
+ const counted=await authCode.attempt(id,req.user.id);
  const result=await db.transaction(async transaction=>{
   await allowed(req.user.id,transaction);
   const lockedOrganizer=await User.findByPk(organizer.id,{transaction,lock:transaction.LOCK.UPDATE});
@@ -65,7 +66,7 @@ exports.createForOrganizer=async(req,res)=>{try{
   if(!currentRecipient?.verified_at||currentRecipient.phone!==recipient.phone||currentRecipient.full_name!==recipient.full_name||new Date(currentRecipient.verified_at).getTime()!==new Date(recipient.verified_at).getTime())throw fail('Bénéficiaire modifié. Actualisez.',409);
   if(Number(lockedOrganizer.balance_fcfa)<amount)throw fail('Solde organisateur insuffisant.',409,'WITHDRAWAL_BALANCE_INSUFFICIENT');
   if(await campaignFunds.available(organizer.id,eventId,transaction)<amount)throw fail('Fonds disponibles insuffisants pour cette source.',409,'WITHDRAWAL_SOURCE_INSUFFICIENT');
-  await authCode.consume(id,req.body.otp_code,bound,transaction);
+  await authCode.consume(id,req.body.otp_code,bound,transaction,counted);
   const settings=await review.policy(transaction);
   const {routing}=await review.route(settings,amount,organizer.id,transaction);
   const withdrawal=await Withdrawal.create({organizer_id:organizer.id,event_id:eventId,processing_mode:'manual',fee_policy:quote.policy,

@@ -14,7 +14,7 @@ function fixture(options={}){
   '../services/kpayAmounts':{integer:Number,normalizePhone:v=>v},
   '../services/sponsoredPayout':{POLICY:'votenow_pays_v1',quote:async()=>{quotes++;return {gross:3000,fee:60,net:2940,rate:.02,rounding:'exact',environment:'sandbox',policy:'recipient_pays_v2'}}},
   '../services/withdrawalReview':{policy:async()=>({automatic:true,threshold_fcfa:null,email_notifications:false}),route:async()=>({mode:'automatic',routing:null}),recordRouting:async()=>{}},
-  '../services/withdrawalAuthorization':{consume:async id=>{if(id!==uuid)throw Object.assign(new Error('Code invalide.'),{status:400})}},
+  '../services/withdrawalAuthorization':{attempt:async()=>true,consume:async id=>{if(id!==uuid)throw Object.assign(new Error('Code invalide.'),{status:400})}},
   '../services/campaignFunds':{available:async()=>balance},
   '../templates/transactionalEmail':{emailLanguage:()=> 'fr'},
   '../services/securityMonitoring':{record:async()=>{}}
