@@ -17,7 +17,9 @@ router.get('/',run(async req => {
     WHERE ($1='' OR strpos(lower(concat_ws(' ',u.full_name,u.email,c.number_suffix)),lower($1))>0)
       AND ($2::text IS NULL OR c.status=$2)
     ORDER BY c.created_at DESC,c.public_ref LIMIT 21 OFFSET $3`,[term,status,(current-1)*20]);
-  return {cards:rows.slice(0,20),has_more:rows.length>20,policy:await card.policy()};
+  const [summary] = await read(`SELECT count(*)::int AS cards,count(*) FILTER(WHERE c.status<>'active')::int AS blocked,
+    coalesce(sum(w.balance_fcfa),0)::text AS balance_fcfa FROM wallet_cards c JOIN wallet_accounts w ON w.id=c.wallet_id`,[]);
+  return {cards:rows.slice(0,20),has_more:rows.length>20,summary,policy:await card.policy()};
 }));
 
 router.patch('/policy',run(async req => {
