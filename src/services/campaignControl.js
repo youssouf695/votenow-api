@@ -154,10 +154,17 @@ async function assertArchivable(id,transaction){
 }
 // Avancer la fin ou repousser le début arrête les votes : dès le premier paiement, la fin garde un préavis de 48 heures.
 const NOTICE=48*3600e3;
+function scheduleDate(value){
+ if(value===null||value==='')return null;
+ const date=value instanceof Date?value:typeof value==='string'&&/^\d{4}-\d{2}-\d{2}/.test(value)?new Date(value):null;
+ if(!date||!Number.isFinite(date.getTime()))throw fail('Date invalide.',400);
+ return date;
+}
 async function assertSchedule(event,updates,transaction){
- const time=value=>value?new Date(value).getTime():null,now=Date.now();
+ const time=value=>value===null||value===undefined?null:new Date(value).getTime(),now=Date.now();
+ // La date contrôlée est exactement celle qui sera enregistrée.
+ for(const key of ['starts_at','ends_at'])if(updates[key]!==undefined)updates[key]=scheduleDate(updates[key]);
  const changed=key=>updates[key]!==undefined&&time(updates[key])!==time(event[key]);
- for(const key of ['starts_at','ends_at'])if(changed(key)&&Number.isNaN(time(updates[key])))throw fail('Date invalide.',400);
  const end=time(updates.ends_at),previous=time(event.ends_at);
  const stops=changed('ends_at')&&end!==null&&(previous===null||end<previous)&&end<now+NOTICE;
  const delays=changed('starts_at')&&time(updates.starts_at)>now;
