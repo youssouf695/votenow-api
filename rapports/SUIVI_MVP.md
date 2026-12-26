@@ -40,6 +40,21 @@ Légende : [x] terminé, [~] en cours, [ ] à venir, [?] en attente d'une décis
   - En-tête : nouveaux utilisateurs, nouvelles campagnes, messages avec « Plainte », alertes ; tout dans la cloche sur téléphone
   - Page « Santé du système » avec journal des actions sensibles
   - Écran Transactions : nombre de transactions, réussies, échouées, en attente, filtre par type
+- [~] Contrôle des campagnes, règles acceptées le 26 décembre, maquette à valider avant le code
+  - [ ] Désactiver une campagne : retirée du site, votes arrêtés, lien « Campagne indisponible », réactivable
+  - [ ] Supprimer une campagne : invisible partout, conservée en base, restaurable
+  - [ ] Bloquer un compte : plus de création, de publication ni de retrait, campagnes désactivées
+  - [ ] Motif obligatoire, organisateur prévenu, réponse par la messagerie, action notée au journal
+  - [ ] Organisateur : supprime un brouillon, ou une campagne sans vote ni paiement en cours ; ensuite il demande l'arrêt
+  - [ ] Retraits gelés sur une campagne désactivée, puis argent libéré ou votants remboursés ; aucune transaction effacée
+  - Déjà là, à réutiliser : pause et clôture par l'administrateur (sans motif ni avis), archivage, suspension d'un compte avec motif et journal, retraits d'un compte suspendu refusés, messagerie
+  - En contradiction avec les règles, à corriger :
+    - un compte suspendu ne peut plus se connecter, donc pas répondre
+    - suspendre un compte laisse ses campagnes en ligne
+    - l'organisateur peut archiver une campagne qui a des votes
+    - « Supprimer le compte » efface réellement le compte
+    - seul un paiement non transformé en vote peut être remboursé ; le remboursement des votes comptés est à créer
+    - les anciens revenus ne sont pas séparés par campagne, donc le gel exact ne couvre que les plus récents
 - [ ] Activer le retrait des gains pour le responsable (commande lancée par lui)
 - [ ] Faire un premier vrai retrait d'un petit montant (jamais essayé avec un vrai prestataire)
 - [ ] Rapprocher les 5 paiements au résultat inconnu (210 315 FCFA) : ils bloquent le retrait des gains
