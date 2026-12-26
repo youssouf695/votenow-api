@@ -437,6 +437,11 @@ async function dispatch(operationId,excludedCapability=null) {
             const manualPending=await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
               {replacements:{id:withdrawal.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
             if(manualPending.length)throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
+            // Des votants attendent leur argent : il passe avant ce retrait.
+            const [indebted]=await sequelize.query(`SELECT 1 FROM withdrawals w WHERE w.id=:id AND ${require('./withdrawalScope').organizerSql('w')}
+              AND EXISTS(SELECT 1 FROM organizer_debts d WHERE d.organizer_id=w.organizer_id AND d.kind IN ('refund','refund_fee') AND d.paid_fcfa<d.amount_fcfa)`,
+              {replacements:{id:withdrawal.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
+            if(indebted)throw Object.assign(failure('Les gains de cet organisateur règlent d’abord un remboursement de votants.',409),{code:'ORGANIZER_DEBT'});
             await withdrawal.update({technical_block_code:null},{transaction});
             organizerId = withdrawal.organizer_id;
             if (await organizerSuspended(organizerId, transaction)) throw suspendedPayout();

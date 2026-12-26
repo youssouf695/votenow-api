@@ -31,7 +31,7 @@ const list=async(id,filter)=>(await refunds.transfers(id,{filter})).transfers;
 before(async()=>{
  if(skip)return;
  process.env.PAYMENT_PROVIDER_MANAGER_ENABLED='true';
- await local();await script('campaign-control.sql');await script('campaign-refund.sql');await script('campaign-refund.sql');await script('withdrawal-campaign-ledger.sql');
+ await local();await script('campaign-control.sql');await script('campaign-refund.sql');await script('campaign-refund.sql');await script('withdrawal-campaign-ledger.sql');await script('campaign-refund-reference.sql');
  require('../src/services/email').sendTransactionalEmail=async()=>{};
  require('../src/services/paymentProviders/runtime').environment=()=>'production';
  const sponsored=require('../src/services/sponsoredPayout'),manager=require('../src/services/paymentProviders/manager');
@@ -183,10 +183,37 @@ test('retrait demandé mais pas envoyé : annulé, son argent revient aux votant
   const row=await Withdrawal.create({organizer_id:owner.id,event_id:event,processing_mode:'manual',amount_fcfa:amount,method:'mtn_momo',destination_phone:'237690000001',destination_name:'Test',status:'pending'},{transaction});
   await postWithdrawal(row,'reserve','request',transaction);return row.id;
  });
+ const online=await campaign(owner);await paid(online,1000);const kept=await ask(online.id,500);
+ await assert.rejects(act(online.id,'refund'),{status:409});
+ assert.equal((await one('SELECT status::text AS s FROM withdrawals WHERE id=$1',[kept])).s,'pending','une campagne en ligne ne perd aucune demande');
  const mine=await ask(c.id,5000),another=await ask(other.id,1000);
  assert.equal((await disable(c.id)).refund_quote.missing,5000);
  const view=await act(c.id,'refund');
  const state=async id=>(await one('SELECT status::text AS s FROM withdrawals WHERE id=$1',[id])).s;
  assert.equal(await state(mine),'rejected');assert.equal(await state(another),'pending','la dette est nulle : l’autre campagne n’est pas touchée');
- assert.equal(view.refund.missing,0);assert.equal(await balance(owner.id),700);await balanced();
+ assert.equal(view.refund.missing,0);assert.equal(await balance(owner.id),700+350);await balanced();
+});
+
+test('retrait approuvé mais pas encore parti : annulé aussi, et aucun envoi tant qu’une dette existe',{skip},async()=>{
+ const owner=await user(),c=await campaign(owner),other=await campaign(owner);
+ await paid(c,10000);await withdrawn(owner,c,3000);await vote(other,2000);
+ const {Withdrawal}=require('../src/models'),{postWithdrawal}=require('../src/services/withdrawalJournal');
+ const approved=async amount=>{
+  const id=await db.transaction(async transaction=>{
+   const row=await Withdrawal.create({organizer_id:owner.id,event_id:other.id,processing_mode:'manual',amount_fcfa:amount,method:'mtn_momo',destination_phone:'237690000001',destination_name:'Test',status:'pending'},{transaction});
+   await postWithdrawal(row,'reserve','request',transaction);return row.id;});
+  await rows("UPDATE withdrawals SET status='processing' WHERE id=$1",[id]);
+  const operation=randomUUID();
+  await put('kpay_operations',{id:operation,kind:'PAYOUT',domain_id:id,request_key:randomUUID(),fingerprint:'x',external_id:`w-${id}`,environment:'production',status:'CREATED',expected_amount:amount,target_net:amount,request_payload:{},pricing_snapshot:{provider_selection:{provider_code:'campay'}},...stamp()});
+  return {id,operation};
+ };
+ const unsent=await approved(1000);
+ await disable(c.id);await act(c.id,'refund');
+ assert.equal((await one('SELECT status::text AS s FROM withdrawals WHERE id=$1',[unsent.id])).s,'rejected');
+ await debts.collect(owner.id);assert.equal(await debts.outstanding(owner.id),1300);
+ await seed('UPDATE users SET balance_fcfa=balance_fcfa+500 WHERE id=$1',[owner.id]);
+ const late=await put('withdrawals',{id:randomUUID(),organizer_id:owner.id,processing_mode:'manual',amount_fcfa:500,method:'mtn_momo',destination_phone:'237690000001',destination_name:'Test',status:'processing',platform:false,requested_at:new Date(),...stamp()});
+ const operation=randomUUID();
+ await put('kpay_operations',{id:operation,kind:'PAYOUT',domain_id:late.id,request_key:randomUUID(),fingerprint:'x',external_id:'w-late',environment:'production',status:'CREATED',expected_amount:500,target_net:500,request_payload:{},pricing_snapshot:{provider_selection:{provider_code:'campay'}},...stamp()});
+ await assert.rejects(kpay.dispatch(operation),{code:'ORGANIZER_DEBT'});assert.equal(sent.length,0);
 });

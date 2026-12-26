@@ -120,6 +120,7 @@ const actions={
 async function act(actor,id,input){
  if(!Object.hasOwn(actions,input.action))throw fail('Action inconnue.',400);
  if(input.action==='refund'&&uuid(id))await refunds.prepare(actor,id);
+ if(input.action==='refund_mark'&&uuid(id))await refunds.verify(id,input.transfer);
  try{
   await db.transaction(async transaction=>actions[input.action](actor,await lock(id,transaction),input,transaction));
  }catch(error){

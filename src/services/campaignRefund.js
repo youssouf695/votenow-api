@@ -59,14 +59,16 @@ async function absorb(refund,transaction,first=false){
  await book('campaign_refund',first?refund.id:randomUUID(),lines,transaction);
  return rows.length;
 }
-const eligible=current=>current&&current.state!=='online'&&current.funds!=='refunding';
+const eligible=current=>['disabled','deleted'].includes(current?.state)&&current.funds!=='refunding';
 // Une demande de retrait pas encore envoyée est annulée : son argent revient au solde, puis aux votants.
 async function prepare(actor,event){
- const row=await one('SELECT c.state,c.funds,e.organizer_id FROM events e LEFT JOIN campaign_controls c ON c.event_id=e.id WHERE e.id=$1',[event]);
- if(!row||!eligible(row))return;
+ const row=await one('SELECT c.state,c.funds,e.organizer_id FROM events e JOIN campaign_controls c ON c.event_id=e.id WHERE e.id=$1',[event]);
+ if(!eligible(row))return;
  if(!(await figures(event)).payments)return;
  const cancel=async own=>{
-  for(const {id} of await q(`SELECT id FROM withdrawals w WHERE organizer_id=$1 AND status='pending' AND ${require('./withdrawalScope').organizerSql('w')} AND ($2::uuid IS NULL OR event_id=$2)`,[row.organizer_id,own?event:null]))
+  for(const {id} of await q(`SELECT id FROM withdrawals w WHERE organizer_id=$1 AND (status='pending' OR (status='processing' AND processing_mode IS NOT NULL AND EXISTS(
+    SELECT 1 FROM kpay_operations o WHERE o.kind='PAYOUT' AND o.domain_id=w.id AND o.status='CREATED' AND o.started_at IS NULL AND o.provider_id IS NULL AND o.last_event IS NULL)))
+   AND ${require('./withdrawalScope').organizerSql('w')} AND ($2::uuid IS NULL OR event_id=$2)`,[row.organizer_id,own?event:null]))
    await require('./withdrawalProcessing').processWithdrawal(id,'reject',actor,'Les votants d’une de vos campagnes sont remboursés.');
  };
  await cancel(true);
@@ -250,13 +252,20 @@ async function retry(actor,event,input,transaction){
  await q("UPDATE campaign_refund_transfers SET status='replaced' WHERE id=$1",[old.id],transaction);
  return {amount:Number(old.amount_fcfa)};
 }
+// Un envoi incertain est d'abord vérifié chez le prestataire : confirmé, il se règle seul et ne se marque plus.
+async function verify(event,publicId){
+ const row=await one(`SELECT o.id FROM campaign_refund_transfers t JOIN kpay_operations o ON o.kind='VOTE_REFUND' AND o.domain_id=t.id
+  WHERE t.event_id=$1 AND t.public_id=$2 AND t.status='sending' AND o.status=ANY($3) AND o.provider_id IS NOT NULL`,[event,String(publicId||''),UNCERTAIN]);
+ if(row)await require('./kpayOperations').reconcileDeposit(row.id).catch(()=>{});
+}
 // Rendu hors de l'envoi automatique : la référence de l'opérateur sert de preuve.
 async function mark(actor,event,input,transaction){
  const reference=typeof input.reference==='string'?input.reference.trim():'';
  if(reference.length<4||reference.length>100)throw fail('Indiquez la référence du transfert (4 à 100 caractères).',400);
  const transfer=await find(event,input.transfer,transaction);
  if(!transfer||!(['manual','failed'].includes(transfer.status)||(transfer.status==='sending'&&UNCERTAIN.includes(transfer.operation_status))))throw fail('Cet envoi ne peut pas être marqué comme rendu.');
+ if(await one('SELECT 1 FROM campaign_refund_transfers WHERE lower(reference)=lower($1)',[reference],transaction))throw fail('Cette référence est déjà utilisée pour un autre remboursement.');
  await settle(transfer,{reference,actor:actor.id},transaction);
  return {amount:Number(transfer.amount_fcfa),reference};
 }
-module.exports={figures,prepare,launch,eligible,sending,settle,failed,sweep,view,transfers,retry,mark};
+module.exports={figures,prepare,launch,eligible,sending,settle,failed,sweep,view,transfers,retry,verify,mark};
