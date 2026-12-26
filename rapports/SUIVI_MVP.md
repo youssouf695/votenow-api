@@ -55,6 +55,15 @@ Légende : [x] terminé, [~] en cours, [ ] à venir, [?] en attente d'une décis
     - « Supprimer le compte » efface réellement le compte
     - seul un paiement non transformé en vote peut être remboursé ; le remboursement des votes comptés est à créer
     - les anciens revenus ne sont pas séparés par campagne, donc le gel exact ne couvre que les plus récents
+- [~] Changer la commission directement sur une campagne, maquette à valider avant le code
+  - [x] Déjà là : « Modifier le taux » sur la fiche d'une campagne, avec motif et historique, pour les prochains paiements seulement
+  - [ ] Changer le taux même quand un contrat est accepté (refusé aujourd'hui) : avenant créé automatiquement
+  - [ ] Appliquer aussi aux votes déjà reçus : écritures d'ajustement entre VoteNow et l'organisateur, montant affiché avant de confirmer
+  - [ ] Recommandé, à confirmer : une hausse attend l'accord de l'organisateur ; une baisse s'applique tout de suite
+  - [ ] Solde insuffisant : le reste est pris sur les prochains votes (mécanisme de dette à créer, commun avec les remboursements)
+  - [ ] Statistiques et chiffre d'affaires : tenir compte des ajustements (ils lisent aujourd'hui la commission de chaque paiement)
+  - Part du partenaire : pourcentage du montant voté, plafonné à la commission, déjà acquise ; une baisse sur les votes reçus est payée par VoteNow seul
+  - Un paiement en cours garde son ancien taux ; il faudra l'ajuster après confirmation
 - [ ] Activer le retrait des gains pour le responsable (commande lancée par lui)
 - [ ] Faire un premier vrai retrait d'un petit montant (jamais essayé avec un vrai prestataire)
 - [ ] Rapprocher les 5 paiements au résultat inconnu (210 315 FCFA) : ils bloquent le retrait des gains
