@@ -1,0 +1,77 @@
+# VoteNow, suivi jusqu'au MVP
+
+Suite de « VOTENOW_SUIVI_REFONTE ». Mis à jour le 26 décembre 2026.
+Légende : [x] terminé, [~] en cours, [ ] à venir, [?] en attente d'une décision.
+
+## 1. Création d'une campagne et page publique
+- [x] Étape des modèles : couleur d'abord, aperçu direct, liste qui défile
+- [x] Modèles personnels gardés, modèle global choisi par l'administrateur
+- [x] Page publique des campagnes : cartes aux couleurs de chaque campagne, chargement au défilement
+- [x] Avatar femme, homme ou neutre quand le candidat n'a pas de photo
+- [x] Inscription : « Numéro WhatsApp de préférence », sans case à cocher
+- [x] Phrase sur le contact par WhatsApp dans les conditions d'utilisation
+- [x] Push des deux dépôts (26 décembre)
+
+## 2. Écrans publics et organisateur
+- [x] Tour de 38 écrans, en clair et en sombre
+- [x] Titres illisibles corrigés : Revenus, Retraits, Demander un retrait, Statistiques d'une campagne
+- [x] Boutons bleu nuit sur fond bleu nuit corrigés en mode sombre
+- [x] Doubles cadres des champs retirés : connexion, inscription, FAQ
+- [x] Page d'une campagne : plus de bouton clair/sombre, vote et paiement au même thème
+- [x] Horloge animée pour la clôture, Mes campagnes, Gérer une campagne, Connexion
+- [x] Page Tarifs retirée (l'ancienne adresse renvoie vers la page Fonctionnalités)
+- [x] Relief : un bloc coloré dominant par écran, vraies bordures, espaces entre les blocs, statistiques comprises
+- [x] Squelettes à la place de « Chargement… »
+- [x] Contrôle en 1280 et 390, clair et sombre : aucun débordement (écran Contrats de l'administrateur non contrôlé visuellement)
+
+## 3. Profils
+- [x] Toute nouvelle inscription crée un organisateur
+- [x] Profil votant supprimé (comptes existants convertis, valeur par défaut changée)
+- [x] Passage en un clic entre administrateur et organisateur, sans changer les droits
+
+## 4. Administrateur
+- [x] Vue d'ensemble : combien ai-je gagné, où est l'argent, que faire aujourd'hui
+- [x] Votes par moyen de paiement, par campagne et par type, avec filtres et comparaison
+- [x] Autres écrans repris un par un
+- [x] Retrait des gains de VoteNow : codé, relu, testé sur une base locale, tables installées, désactivé pour tous
+- [ ] Activer le retrait des gains pour le responsable (commande lancée par lui)
+- [ ] Faire un premier vrai retrait d'un petit montant (jamais essayé avec un vrai prestataire)
+- [ ] Rapprocher les 5 paiements au résultat inconnu (210 315 FCFA) : ils bloquent le retrait des gains
+- [ ] Push des deux dépôts et déploiement, serveur d'abord
+
+## 5. Fin du MVP
+- [ ] Dernier sujet à discuter, annoncé par le responsable
+- [ ] Migration du serveur hors de Render
+- [ ] 27 points de l'audit, en attente, à reprendre selon les priorités
+
+## 6. Décisions prises à la place du responsable (26 décembre)
+Tout peut être changé.
+
+Écrans
+- Menu administrateur regroupé par thème : plus court à parcourir.
+- « Type de campagne » = mode de candidature : aucun vrai type n'existe dans la base.
+- Chiffre d'affaires = commissions et frais facturés ; la part qui reste à VoteNow est affichée dans le même bloc.
+- Dates des filtres financiers en heure du Cameroun.
+- Badges en double retirés de l'accueil ; recherche dans Mes campagnes seulement au-delà de 6 campagnes.
+- Bloc dominant toujours bleu nuit et or, fond de page légèrement teinté pour détacher les cartes.
+- « Statistiques » devient « Statistiques détaillées » côté administrateur, pour ne pas la confondre avec la vue d'ensemble.
+
+Sécurité
+- Un administrateur ne peut plus modifier l'e-mail, le mot de passe ou le rôle d'un autre administrateur, ni le supprimer : sinon il pourrait prendre la main sur les retraits.
+- Le solde d'un compte ne se modifie plus directement.
+- Changer l'e-mail ou le mot de passe ferme les autres sessions.
+
+Retrait des gains
+- Pas de second administrateur pour valider : mot de passe, code par e-mail et numéro enregistré depuis 24 h suffisent.
+- Un seul retrait à la fois.
+- Montant retirable = argent chez le prestataire, moins ce qui est dû aux autres, les frais des prochains versements et les paiements à vérifier, sans dépasser la part de VoteNow.
+- Solde ou frais inconnus : retrait refusé.
+- Écritures invisibles des administrateurs non autorisés ; alerte aussi envoyée à l'adresse ADMIN_EMAIL du serveur.
+
+## 7. Repéré, non corrigé
+- Un retrait automatique de 5 000 FCFA est bloqué en cours d'envoi depuis le 3 décembre.
+- Retrait des gains : pas de blocage de 24 h après un changement de mot de passe ; pas de procédure pour un envoi au résultat inconnu sans référence du prestataire.
+- Table `withdrawals` : environ 80 contraintes d'unicité en double sur `transaction_ref`.
+- 7 tests du serveur échouaient déjà (modèles de campagne, votes à 50 et 100 FCFA, versements parrainés) ; un test des retraits partenaires se bloque lui-même.
+- Composants d'accueil inutilisés (Hero, StatsBar, Features, CtaSection, HowItWorks) et ancienne page `app/verify`.
+- Alertes ESLint anciennes dans plusieurs composants, sans effet sur la compilation.
