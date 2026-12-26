@@ -78,6 +78,13 @@ async function todo(user,transaction){
   return {...number(row),messages:needs_admin};
 }
 
+// Petits chiffres de la période ; les campagnes en cours sont comptées maintenant.
+async function activity(period){
+  const [transactions,health,[row]]=await Promise.all([require('./transactionAudit').activity(period),require('./systemHealth').status(),
+    read(`SELECT (SELECT count(*) FROM events WHERE status='active' AND archived_at IS NULL AND (starts_at IS NULL OR starts_at<=now()) AND (ends_at IS NULL OR ends_at>now())) AS running_campaigns,
+      (SELECT count(*) FROM users WHERE role='organizer' AND ${within('created_at')}) AS new_organizers`,[period.from,period.to])]);
+  return {transactions,...number(row),health:{level:health.level,to_check:health.to_check}};
+}
 async function dashboard(input,user){
   const current=filters(input),previous=previousPeriod(current.from,current.to);
   const book=await db.transaction({isolationLevel:'REPEATABLE READ',readOnly:true},async transaction=>({
@@ -85,7 +92,7 @@ async function dashboard(input,user){
     votes:await votes(current,previous,transaction),owed:await owed(transaction),accounts:await money(transaction),
     coverage_since:(await read('SELECT min(recorded_at) AS since FROM financial_book',[],transaction))[0].since
   }));
-  return {period:current,previous_period:previous,...book,todo:await todo(user)};
+  return {period:current,previous_period:previous,...book,todo:await todo(user),activity:await activity(current)};
 }
 
 module.exports={dashboard,previousPeriod,filters};

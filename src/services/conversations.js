@@ -147,6 +147,12 @@ async function messages(user,key,input,admin){
 }
 async function markRead(user,key,admin){await requireReady();return db.transaction(async tx=>{await scoped(user,key,admin,tx,true);const [last]=await q('SELECT id FROM financial_claim_messages WHERE claim_id=$1 ORDER BY id DESC LIMIT 1',[key],tx);if(!last)return {read_at:null};const row=await one(`INSERT INTO financial_claim_reads(claim_id,reader_id,last_message_id,read_at) VALUES($1,$2,$3,clock_timestamp())
   ON CONFLICT(claim_id,reader_id) DO UPDATE SET last_message_id=greatest(financial_claim_reads.last_message_id,excluded.last_message_id),read_at=excluded.read_at RETURNING read_at`,[key,user.id,last.id],tx);return row;});}
+async function markAllRead(user){
+ await requireReady();
+ await q(`INSERT INTO financial_claim_reads(claim_id,reader_id,last_message_id,read_at)
+  SELECT claim_id,$1,max(id),clock_timestamp() FROM financial_claim_messages GROUP BY claim_id
+  ON CONFLICT(claim_id,reader_id) DO UPDATE SET last_message_id=greatest(financial_claim_reads.last_message_id,excluded.last_message_id),read_at=excluded.read_at`,[user.id]);
+}
 async function reply(user,key,input,admin){
  await requireReady();const body=typeof input.body==='string'&&input.body.trim()?claims.value(input.body,8000):'';if(!claims.ulid(input.request_id))throw fail('Référence de message requise.');
  const files=Array.isArray(input.files)?input.files:[];if(files.length>3||files.some(x=>!claims.ulid(x)))throw fail('Trois pièces jointes maximum par message.');if(!body&&!files.length)throw fail('Écrivez un message ou ajoutez une pièce jointe.');
@@ -196,4 +202,4 @@ async function detail(user,key,admin){await requireReady();const c=await scoped(
  c.assigned_admin?one('SELECT full_name FROM users WHERE id=$1',[c.assigned_admin]):null]);
  const [reads,audit,participant]=admin?await Promise.all([q(`SELECT u.full_name AS administrator,last_message_id,read_at FROM financial_claim_reads r JOIN users u ON u.id=r.reader_id WHERE claim_id=$1`,[key]),q(`SELECT a.action,a.reason,a.previous,a.next,a.created_at,u.full_name AS administrator FROM conversation_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.conversation_id=$1 ORDER BY a.id DESC LIMIT 50`,[key]),one('SELECT full_name,email FROM users WHERE id=$1',[c.organizer_id])]):[[],[],null];
  return {reference:key,subject:c.subject,category:c.category,status:c.status,priority:admin?c.priority:null,assigned_admin:admin?assignment?.full_name||null:null,participant,campaign:campaign[0]?{reference:campaign[0].slug,title:campaign[0].title}:null,operation:operation?{kind:operation.kind,status:operation.status,amount_fcfa:operation.expected_amount,provider:admin?operation.provider:undefined}:null,reads,audit};}
-module.exports={create,list,counters,messages,markRead,reply,adminUpdate,detail,ready,notice,request};
+module.exports={create,list,counters,messages,markRead,markAllRead,reply,adminUpdate,detail,ready,notice,request};

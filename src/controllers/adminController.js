@@ -223,7 +223,17 @@ exports.updateUser = async (req, res) => {
     // Les sessions déjà ouvertes tombent dès que l'adresse ou le mot de passe change.
     if (updates.password_hash || (updates.email && updates.email !== user.email)) updates.auth_version = (user.auth_version || 0) + 1;
 
-    await user.update(updates);
+    // Chaque changement d'accès laisse une trace, sans l'adresse ni le mot de passe.
+    const traces = [
+      updates.role && updates.role !== user.role && [updates.role === 'admin' ? 'ACCOUNT_PROMOTED' : 'ACCOUNT_DEMOTED', 'Rôle modifié'],
+      updates.is_verified !== undefined && String(updates.is_verified) !== String(user.is_verified) && [String(updates.is_verified) === 'true' ? 'ACCOUNT_VERIFIED' : 'ACCOUNT_UNVERIFIED', 'Vérification modifiée'],
+      updates.email && updates.email !== user.email && ['ACCOUNT_EMAIL_CHANGED', 'Adresse e-mail modifiée'],
+      updates.password_hash && ['ACCOUNT_PASSWORD_CHANGED', 'Mot de passe modifié']
+    ].filter(Boolean);
+    await sequelize.transaction(async transaction => {
+      await user.update(updates, { transaction });
+      for (const [action, reason] of traces) await campaignControl.log(req.user, action, 'account', user.id, reason, {}, transaction);
+    });
 
     res.json({
       message: 'Utilisateur mis à jour avec succès',

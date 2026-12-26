@@ -68,6 +68,18 @@ router.patch('/users/:userId/commission',[
  * @desc    Dashboard principal
  */
 router.get('/dashboard', adminController.getDashboard); // ← Vérifie que la fonction existe
+const consult=(name,action)=>async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try { res.json(await action(req)); }
+  catch (error) {
+    if(!error.status)console.error(`[admin.${name}]`,error.original?.code||error.message);
+    res.status(error.status||503).json({error:error.status?error.message:'Informations momentanément indisponibles.'});
+  }
+};
+router.get('/health',consult('health',()=>require('../services/systemHealth').status()));
+router.get('/health/journal',consult('journal',req=>require('../services/systemHealth').journal(req.user,req.query)));
+router.get('/inbox',consult('inbox',req=>require('../services/adminInbox').summary(req.user)));
+router.post('/inbox/read',consult('inbox',req=>require('../services/adminInbox').markRead(req.user,req.body)));
 router.get('/business', async (req,res)=>{
   res.set('Cache-Control','no-store');
   try { res.json(await require('../services/adminBusiness').dashboard(req.query,req.user)); }

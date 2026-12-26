@@ -44,7 +44,7 @@ const base=`WITH records AS (
 function filters(q){
  const values={},clauses=['true'];
  for(const key of ['event_id','candidate_id','user_id'])if(q[key]){if(!uuid(q[key]))throw fail('Identifiant de filtre invalide');values[key]=q[key];clauses.push(`${key}=:${key}`)}
- for(const [key,allowed] of [['type',['vote','topup','withdrawal']],['status',['pending','success','failed','refunded','processing','done','rejected','cancelled']],['method',['mtn_momo','orange_money','votenow_card','card','bank']],['environment',['sandbox','production']]])if(q[key]){if(!allowed.includes(q[key]))throw fail('Filtre invalide');values[key]=q[key];clauses.push(`${key}=:${key}`)}
+ for(const [key,allowed] of [['type',['vote','topup','withdrawal']],['status',['pending','success','failed','refunded','processing','done','rejected','cancelled']],['method',['mtn_momo','orange_money','votenow_card','card','bank']],['environment',['sandbox','production','real']]])if(q[key]){if(!allowed.includes(q[key]))throw fail('Filtre invalide');if(q[key]==='real'){clauses.push("environment IS DISTINCT FROM 'sandbox'");continue}values[key]=q[key];clauses.push(`${key}=:${key}`)}
  if(q.provider_code){if(typeof q.provider_code!=='string'||!/^[a-z0-9_-]{1,40}$/.test(q.provider_code))throw fail('Prestataire invalide');values.provider_code=q.provider_code;clauses.push('provider_code=:provider_code')}
  for(const key of ['from','to'])if(q[key]){if(typeof q[key]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(q[key])||!Number.isFinite(Date.parse(q[key]))||new Date(q[key]).toISOString().slice(0,10)!==q[key])throw fail('Date invalide');values[key]=q[key];clauses.push(key==='from'?`created_at>=CAST(:from AS date)::timestamp AT TIME ZONE 'Africa/Douala'`:`created_at<(CAST(:to AS date)+1)::timestamp AT TIME ZONE 'Africa/Douala'`)}
  if(values.from&&values.to&&values.from>values.to)throw fail('Période invalide');
@@ -55,11 +55,30 @@ function filters(q){
  return {values,where:clauses.join(' AND '),page,limit};
 }
 const columns=`type,id,status,amount,customer_fee AS fee,net,commission,expected_votes,credited_votes,wallet_credit,wallet_entries,wallet_debit,event_id,candidate_id,user_id,account_name,campaign,candidate,method,created_at,updated_at,operation_id,provider_code,provider_status,provider_amount,provider_id,provider_reference,external_id,local_reference,provider_fee,provider_net,environment,error_code,notifications,rejected_notifications,anomalies`;
+// Réussie : payée ou versée, même remboursée ensuite. Le taux ne porte que sur les paiements terminés du public.
+const OUTCOMES=`count(*) FILTER(WHERE status IN ('success','done','refunded'))::integer AS succeeded,
+ count(*) FILTER(WHERE status IN ('failed','rejected','cancelled'))::integer AS failed,
+ count(*) FILTER(WHERE status IN ('pending','processing'))::integer AS pending,
+ count(*) FILTER(WHERE type<>'withdrawal' AND status IN ('success','refunded'))::integer AS paid,
+ count(*) FILTER(WHERE type<>'withdrawal' AND status IN ('failed','cancelled'))::integer AS unpaid`;
+// Même décompte que l'écran Transactions, sans les contrôles ligne à ligne : la vue d'ensemble reste légère.
+async function activity({from,to}){
+ const {values,where}=filters({from,to});
+ const real="NOT EXISTS(SELECT 1 FROM kpay_operations o WHERE o.domain_id=r.id AND o.environment='sandbox')";
+ const [row]=await select(`WITH records AS (
+  SELECT 'vote'::text AS type,id,status::text,created_at FROM payments
+  UNION ALL SELECT 'topup',id,status,created_at FROM wallet_topups
+  UNION ALL SELECT 'withdrawal',w.id,w.status::text,w.created_at FROM withdrawals w WHERE ${notPlatform('w')}
+ ) SELECT count(*)::integer AS total,${OUTCOMES} FROM records r WHERE ${where} AND ${real}`,values);
+ return row;
+}
 async function list(q){
  const {values,where,page,limit}=filters(q);
- const [summary]=await select(`${base} SELECT count(*)::integer AS total,count(*) FILTER(WHERE cardinality(anomalies)>0)::integer AS flagged,count(*) FILTER(WHERE status IN ('pending','processing'))::integer AS pending,COALESCE(sum(amount) FILTER(WHERE type='vote' AND status='success'),0)::text AS paid_votes,COALESCE(sum(net) FILTER(WHERE type='topup' AND status='success'),0)::text AS credited_topups,COALESCE(sum(net) FILTER(WHERE type='withdrawal' AND status='done'),0)::text AS paid_withdrawals FROM checked WHERE ${where}`,values);
+ const everyType=filters({...q,type:''});
+ const types=await select(`${base} SELECT type,count(*)::integer AS total FROM checked WHERE ${everyType.where} GROUP BY 1`,everyType.values);
+ const [summary]=await select(`${base} SELECT count(*)::integer AS total,${OUTCOMES},count(*) FILTER(WHERE cardinality(anomalies)>0)::integer AS flagged,COALESCE(sum(amount) FILTER(WHERE type='vote' AND status='success'),0)::text AS paid_votes,COALESCE(sum(net) FILTER(WHERE type='topup' AND status='success'),0)::text AS credited_topups,COALESCE(sum(net) FILTER(WHERE type='withdrawal' AND status='done'),0)::text AS paid_withdrawals FROM checked WHERE ${where}`,values);
  const transactions=await select(`${base} SELECT ${columns},CASE WHEN phone IS NOT NULL THEN '••••'||right(phone,4) END AS phone_hint FROM checked WHERE ${where} ORDER BY created_at DESC,id DESC,type LIMIT :limit OFFSET :offset`,{...values,limit,offset:(page-1)*limit});
- return {transactions,summary,total:summary.total,page,limit,totalPages:Math.ceil(summary.total/limit)};
+ return {transactions,summary:{...summary,types:Object.fromEntries(types.map(row=>[row.type,row.total]))},total:summary.total,page,limit,totalPages:Math.ceil(summary.total/limit)};
 }
 function validateIdentity(type,id){if(!['vote','topup','withdrawal'].includes(type)||!uuid(id))throw fail('Transaction invalide')}
 async function detail(type,id){
@@ -125,4 +144,4 @@ async function options(q){
  return {campaigns,candidates,providers};
 }
 async function journal(q){const page=Number(q.page||1);if(!Number.isInteger(page)||page<1||page>100000)throw fail('Page invalide');return {actions:await select('SELECT * FROM transaction_admin_actions ORDER BY id DESC LIMIT 50 OFFSET :offset',{offset:(page-1)*50}),page}}
-module.exports={list,detail,account,restrict,verify,recordReceipt,options,journal,filters};
+module.exports={list,activity,detail,account,restrict,verify,recordReceipt,options,journal,filters};
