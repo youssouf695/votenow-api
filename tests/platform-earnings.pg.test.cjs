@@ -262,10 +262,22 @@ test('envoi réel : versé une seule fois, échec restitué, alertes, numéro re
   assert.equal((await now()).reserved,0);
  }finally{Object.assign(sponsored,{quote,revalidate:kept.revalidate,checkTreasury:kept.treasury});Object.assign(manager,{assertDispatch:kept.dispatch,operationAdapter:kept.adapter});}
 });
+test('grand livre et fiche : les retraits de VoteNow ne se voient que par un administrateur autorisé',{skip},async()=>{
+ const a=await admin(),refused=(await admin({allowed:false})).user;await ask(a,2000);
+ await service.recordExternal(a.user,{amount:500,occurred_on:'2026-12-01',provider_code:'kpay',external_reference:'REF-0009',reason:'Retrait fait sur le tableau de bord'});
+ const layer=require('../src/routes/financialBookRoutes').stack.find(item=>item.route?.path==='/').route.stack[0].handle;
+ const view=async user=>{let body,status=200;const res={set(){},status(code){status=code;return res;},json(value){body=value;return res;}};await layer({query:{},user},res);assert.equal(status,200);return body;};
+ const open=await view(a.user),closed=await view(refused);
+ assert.ok(open.entries.some(row=>row.kind==='platform_external_withdrawal')&&open.entries.some(row=>row.kind==='withdrawal_reserve'));
+ assert.equal(/votenow_withdrawn|votenow_payout_reserved|platform_external/.test(JSON.stringify(closed)),false);assert.equal(closed.allocations.length,0);assert.equal(closed.entries.length,1);
+ let detail;await require('../src/controllers/adminController').getUserDetails({params:{userId:a.user.id}},{status(){return this;},json(value){detail=value;}});
+ assert.equal(JSON.parse(JSON.stringify(detail.user)).withdrawals.length,0);
+});
 test('un administrateur ne peut pas reprendre le compte d’un autre',{skip},async()=>{
  const target=(await admin()).user,intruder=(await admin({allowed:false})).user,controller=require('../src/controllers/adminController');
  const call=async(userId,body,action='updateUser')=>{let status=200;const res={status(code){status=code;return res;},json(){return res;}};await controller[action]({params:{userId},body,user:intruder},res);return status;};
  for(const body of [{email:'x@example.invalid'},{password:'nouveau-passe'},{role:'organizer'}])assert.equal(await call(target.id,body),403);
+ assert.equal(await call(intruder.id,{password:'nouveau-passe'}),403,'ni changer le sien sans mot de passe actuel');
  assert.equal(await call(target.id,{},'deleteUser'),403);
  const organizer=await one("SELECT id FROM users WHERE role='organizer'");
  assert.equal(await call(organizer.id,{balance_fcfa:0}),400);

@@ -147,6 +147,7 @@ exports.getUserDetails = async (req, res) => {
         {
           model: Withdrawal,
           as: 'withdrawals',
+          where: { [Op.and]: [withdrawalScope.excludePlatform()] },
           limit: 10,
           order: [['requested_at', 'DESC']],
           required: false
@@ -198,9 +199,9 @@ exports.updateUser = async (req, res) => {
 
     // Un solde ne change que par un paiement, un retrait ou une correction tracée.
     if (balance_fcfa !== undefined) return res.status(400).json({ error: 'Le solde ne se modifie pas directement.' });
-    // Le compte d'un autre administrateur ne se reprend pas : ses accès passent par « mot de passe oublié ».
-    if (user.role === 'admin' && user.id !== req.user.id && [role, email, password].some(value => value !== undefined))
-      return res.status(403).json({ error: 'Les accès d’un autre administrateur ne peuvent pas être modifiés ici.' });
+    // Les accès d'un administrateur, y compris les siens, ne changent que par son profil (mot de passe actuel exigé) ou « mot de passe oublié ».
+    if (user.role === 'admin' && [role, email, password].some(value => value !== undefined))
+      return res.status(403).json({ error: 'Les accès d’un administrateur ne peuvent pas être modifiés ici.' });
 
     const updates = {};
     if (role !== undefined) updates.role = role;

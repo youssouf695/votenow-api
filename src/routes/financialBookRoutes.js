@@ -1,7 +1,13 @@
 const router = require('express').Router();
 const db = require('../config/database');
 const {notPlatform} = require('../services/withdrawalScope');
+const platformEarnings = require('../services/platformEarnings');
 
+// Les écritures du retrait des gains de VoteNow ne sont montrées qu'aux administrateurs autorisés à les retirer.
+const PLATFORM = `SELECT w.id FROM withdrawals w WHERE NOT ${notPlatform('w')}`;
+const PLATFORM_OPERATIONS = `SELECT o.id FROM kpay_operations o WHERE o.kind='PAYOUT' AND o.domain_id IN (${PLATFORM})`;
+const HIDDEN = `(kind LIKE 'platform\\_external%' OR financial_book.source_id IN (${PLATFORM}) OR financial_book.source_id IN (${PLATFORM_OPERATIONS})
+  OR coalesce(financial_book.operation_id IN (${PLATFORM_OPERATIONS}),false))`;
 const read = (sql, bind, transaction) => db.query(sql, {bind,transaction,type:db.QueryTypes.SELECT});
 const run = handler => async (req,res) => {
   res.set('Cache-Control','no-store');
@@ -17,16 +23,18 @@ const invalid = () => Object.assign(new Error('Invalid input'),{status:400});
 const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
   Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
 
-router.get('/',run(async ({query}) => {
+router.get('/',run(async ({query,user}) => {
   const {from=null,to=null,kind=null,provider=null} = query;
   const page = Number(query.page ?? 1);
   if ((from && !date(from)) || (to && !date(to)) || (from && to && from > to) ||
       (kind && (typeof kind !== 'string' || !/^[a-z_]{1,40}$/.test(kind))) ||
       (provider && (typeof provider !== 'string' || !/^[a-z0-9_-]{1,40}$/.test(provider))) ||
       !Number.isInteger(page) || page < 1 || page > 100000) throw invalid();
+  const full = await platformEarnings.permitted(user.id);
+  const visible = full ? '' : ` AND NOT ${HIDDEN}`, notHidden = full ? '' : ` AND withdrawal_id NOT IN (${PLATFORM})`;
   const scope = `($1::date IS NULL OR financial_book.recorded_at >= ($1::date::timestamp AT TIME ZONE 'Africa/Douala'))
     AND ($2::date IS NULL OR financial_book.recorded_at < (($2::date+1)::timestamp AT TIME ZONE 'Africa/Douala'))
-    AND ($3::text IS NULL OR kind=$3) AND ($4::text IS NULL OR provider_code=$4)`;
+    AND ($3::text IS NULL OR kind=$3) AND ($4::text IS NULL OR provider_code=$4)${visible}`;
   const filters = [from||null,to||null,kind||null,provider||null];
   return db.transaction({isolationLevel:'REPEATABLE READ',readOnly:true},async transaction => {
     const [totals] = await read(`
@@ -60,9 +68,9 @@ router.get('/',run(async ({query}) => {
       ...row,allocated:row.reserved,consumed:row.payout_costs,fee_residual_available:row.remaining
     }));
     const commissionAllocations = await read(`SELECT withdrawal_id,account_id,amount_fcfa,recorded_at
-      FROM payout_fee_commission_allocations ORDER BY recorded_at DESC LIMIT 50`,[],transaction);
+      FROM payout_fee_commission_allocations WHERE true${notHidden} ORDER BY recorded_at DESC LIMIT 50`,[],transaction);
     const allocations = await read(`SELECT withdrawal_id,account_id,fee_fcfa
-      FROM payout_fee_reservations WHERE state='reserved' ORDER BY withdrawal_id LIMIT 50`,[],transaction);
+      FROM payout_fee_reservations WHERE state='reserved'${notHidden} ORDER BY withdrawal_id LIMIT 50`,[],transaction);
     const evidence = await read(`SELECT * FROM financial_funding_evidence
       ORDER BY recorded_at DESC,id LIMIT 50`,[],transaction);
     const review = await read(`
@@ -72,7 +80,7 @@ router.get('/',run(async ({query}) => {
           THEN (op.last_event->>'netAmount')::numeric END AS reported_net
       FROM kpay_operations op
       CROSS JOIN LATERAL (SELECT coalesce(op.pricing_snapshot#>>'{provider_selection,provider_code}','kpay') AS provider_code) p
-      WHERE op.environment='production' AND ($1::text IS NULL OR p.provider_code=$1) AND (
+      WHERE op.environment='production'${full ? '' : ` AND op.domain_id NOT IN (${PLATFORM})`} AND ($1::text IS NULL OR p.provider_code=$1) AND (
         op.status IN ('RECONCILIATION','AWAITING_DETAILS') OR
         (op.status='COMPLETED' AND op.completed_at >= (SELECT min(effective_at) FROM votenow_fee_versions)
           AND (op.last_event->>'feeAmount' IS NULL OR op.last_event->>'netAmount' IS NULL)
@@ -82,7 +90,7 @@ router.get('/',run(async ({query}) => {
       ) ORDER BY op.updated_at DESC,op.id LIMIT 50
     `,[provider||null],transaction);
     const providers = await read('SELECT code FROM payment_providers ORDER BY code',[],transaction);
-    const kinds = await read('SELECT DISTINCT kind FROM financial_book ORDER BY kind',[],transaction);
+    const kinds = await read(`SELECT DISTINCT kind FROM financial_book WHERE true${visible} ORDER BY kind`,[],transaction);
     const tariffs = await read('SELECT * FROM votenow_fee_versions ORDER BY effective_at DESC,id DESC',[],transaction);
     return {totals,positions,funding,allocations,commissionAllocations,evidence,review,providers,kinds,tariffs,entries:entries.slice(0,25),hasNext:entries.length>25};
   });
