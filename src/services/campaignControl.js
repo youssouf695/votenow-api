@@ -152,13 +152,20 @@ async function assertArchivable(id,transaction){
  const used=await activity(id,transaction);
  if(used.voted||used.pending)throw fail('Des votants ont déjà payé. Demandez l’arrêt de la campagne à VoteNow.',409,'CAMPAIGN_HAS_VOTES');
 }
-// Avancer la fin dans le passé revient à arrêter la campagne : même règle dès le premier vote.
-async function assertEndDate(event,value){
- if(value===undefined||value===null||value==='')return;
- const next=new Date(value).getTime(),previous=event.ends_at?new Date(event.ends_at).getTime():null;
- if(!Number.isFinite(next)||next===previous||next>Date.now())return;
- const used=await activity(event.id);
- if(used.voted||used.pending)throw fail('Des votants ont déjà payé. Demandez l’arrêt de la campagne à VoteNow.',409,'CAMPAIGN_HAS_VOTES');
+// Avancer la fin ou repousser le début arrête les votes : dès le premier paiement, la fin garde un préavis de 48 heures.
+const NOTICE=48*3600e3;
+async function assertSchedule(event,updates,transaction){
+ const time=value=>value?new Date(value).getTime():null,now=Date.now();
+ const changed=key=>updates[key]!==undefined&&time(updates[key])!==time(event[key]);
+ for(const key of ['starts_at','ends_at'])if(changed(key)&&Number.isNaN(time(updates[key])))throw fail('Date invalide.',400);
+ const end=time(updates.ends_at),previous=time(event.ends_at);
+ const stops=changed('ends_at')&&end!==null&&(previous===null||end<previous)&&end<now+NOTICE;
+ const delays=changed('starts_at')&&time(updates.starts_at)>now;
+ if(!stops&&!delays)return;
+ const used=await activity(event.id,transaction);
+ if(!used.voted&&!used.pending)return;
+ throw fail(stops?'Des votants ont déjà payé. Choisissez une fin dans au moins 48 heures, ou demandez l’arrêt de la campagne à VoteNow.'
+  :'Des votants ont déjà payé. Le début de la campagne ne peut plus être repoussé.',409,'CAMPAIGN_HAS_VOTES');
 }
 const summary=row=>row&&(row.state!=='online'||row.stop_requested_at)?{state:row.state,by:row.actor_kind,reason_code:row.reason_code,message:row.message,
  funds:row.funds,conversation:row.claim_id,stop_requested_at:row.stop_requested_at,replied:row.replied??false}:null;
@@ -269,4 +276,4 @@ async function actOnAccount(actor,id,input){
   .catch(()=>console.warn('[account.closed]',{code:'EMAIL_UNAVAILABLE'}));
  return require('./transactionAudit').account(id);
 }
-module.exports={act,detail,remove,requestStop,assertArchivable,assertEndDate,forEvents,deletable,hideDeleted,unavailable,actOnAccount,reasons,VISIBLE,log};
+module.exports={act,detail,remove,requestStop,assertArchivable,assertSchedule,forEvents,deletable,hideDeleted,unavailable,actOnAccount,reasons,VISIBLE,log};

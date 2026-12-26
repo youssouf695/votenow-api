@@ -299,8 +299,11 @@ exports.updateEvent = async (req, res) => {
       if (price === event.vote_price_fcfa) delete updates.vote_price_fcfa;
       else updates.vote_price_fcfa = price;
     }
-    await require('../services/campaignControl').assertEndDate(event, updates.ends_at);
-    await event.update(updates);
+    await sequelize.transaction(async transaction => {
+      await event.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      await require('../services/campaignControl').assertSchedule(event, updates, transaction);
+      await event.update(updates, { transaction });
+    });
 
     res.json({ message: 'Événement mis à jour', event });
 

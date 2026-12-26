@@ -99,8 +99,12 @@ test('l’organisateur supprime ce qui n’a pas d’activité ; ensuite il dema
  await assert.rejects(control.assertArchivable(voted.id),{code:'CAMPAIGN_HAS_VOTES'});
  await control.remove(owner,empty.id);
  await assert.rejects(control.assertArchivable(empty.id),{status:409});
- await assert.rejects(control.assertEndDate({id:voted.id},'2020-01-01'),{code:'CAMPAIGN_HAS_VOTES'});
- await control.assertEndDate({id:voted.id},new Date(Date.now()+864e5));
+ const at=days=>new Date(Date.now()+days*864e5),dated={id:voted.id,starts_at:at(-5),ends_at:at(30)};
+ for(const change of [{ends_at:'2020-01-01'},{ends_at:at(.001)},{starts_at:at(3)}])
+  await assert.rejects(control.assertSchedule(dated,change),{code:'CAMPAIGN_HAS_VOTES'});
+ await assert.rejects(control.assertSchedule(dated,{ends_at:'demain'}),{status:400});
+ for(const change of [{ends_at:at(3)},{ends_at:at(60)},{ends_at:null},{title:'Nouveau titre'},{starts_at:dated.starts_at,ends_at:dated.ends_at}])
+  await control.assertSchedule(dated,change);
  assert.equal((await control.detail(empty.id)).control.by,'organizer');
  await control.requestStop(owner,voted.id,{message:'Je me suis trompée de date.'});
  await assert.rejects(control.requestStop(owner,voted.id,{message:'Encore.'}),{status:409});
