@@ -7,6 +7,8 @@ const review = require('../services/withdrawalReview');
 const withdrawalScope = require('../services/withdrawalScope');
 const { changeLocked: changeCommissionLocked } = require('../services/campaignCommission');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
+const campaignControl = require('../services/campaignControl');
+const accountAccess = require('../services/accountAccess');
 
 
 // ==================== DASHBOARD ADMIN ====================
@@ -88,7 +90,7 @@ exports.getUsers = async (req, res) => {
   try {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return res.status(400).json({ errors: errors.array() });
-    const { page = 1, limit = 20, role, search, verified, suspended } = req.query;
+    const { page = 1, limit = 20, role, search, verified, suspended, deleted } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
     const where = {};
@@ -97,7 +99,7 @@ exports.getUsers = async (req, res) => {
 
     if (suspended==='true'||suspended==='false') {
       where[Op.and]=sequelize.literal(`${suspended==='false'?'NOT ':''}EXISTS
-        (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended)`);
+        (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended AND r.level<>'deleted')`);
     }
     if (search) {
       where[Op.or] = [
@@ -107,9 +109,12 @@ exports.getUsers = async (req, res) => {
       ];
     }
 
+    // Les comptes supprimés restent en base ; ils n'apparaissent que sur demande.
+    where[Op.and]=[where[Op.and]||{},sequelize.literal(`${deleted==='true'?'':'NOT '}EXISTS
+      (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended AND r.level='deleted')`)];
     const users = await User.findAndCountAll({
       where,
-      attributes: { exclude: ['password_hash'], include:[[sequelize.literal(
+      attributes: { exclude: ['password_hash'], include:[[sequelize.literal(`coalesce(${accountAccess.sqlAccess('"User".id')},'active')`),'access'],[sequelize.literal(
         '(EXISTS (SELECT 1 FROM user_restrictions r WHERE r.user_id="User".id AND r.suspended))'),'suspended']] },
       order: [['created_at', 'DESC'], ['id', 'DESC']],
       limit: parseInt(limit),
@@ -236,38 +241,17 @@ exports.updateUser = async (req, res) => {
     res.status(500).json({ error: error.message });
   }
 };
-exports.deleteUser = async (req, res) => {
-  const t = await sequelize.transaction();
-
-  try {
-    const { userId } = req.params;
-
-    if (userId === req.user.id) {
-      await t.rollback();
-      return res.status(400).json({ error: 'Vous ne pouvez pas supprimer votre propre compte' });
-    }
-
-    const user = await User.findByPk(userId, { transaction: t });
-    if (!user) {
-      await t.rollback();
-      return res.status(404).json({ error: 'Utilisateur non trouvé' });
-    }
-    if (user.role === 'admin') {
-      await t.rollback();
-      return res.status(403).json({ error: 'Le compte d’un administrateur ne peut pas être supprimé ici.' });
-    }
-
-    await user.destroy({ transaction: t });
-    await t.commit();
-
-    res.json({ message: 'Utilisateur supprimé avec succès' });
-
-  } catch (error) {
-    await t.rollback();
-    console.error('Erreur deleteUser:', error.message);
-    res.status(500).json({ error: error.message });
+const control = action => async (req, res) => {
+  try { res.set('Cache-Control', 'no-store').json(await action(req)); }
+  catch (error) {
+    if (!error.status) console.error('[admin.control]', error.original?.code || error.message);
+    res.status(error.status || 503).json({ error: error.status ? error.message : 'Action temporairement indisponible.', ...(error.status && error.code ? { code: error.code } : {}) });
   }
 };
+// Le compte est clos et ses campagnes retirées ; aucune donnée n'est effacée.
+exports.accountControl = control(req => campaignControl.actOnAccount(req.user, req.params.userId, req.body || {}));
+exports.getCampaignControl = control(req => campaignControl.detail(req.params.eventId));
+exports.campaignControl = control(req => campaignControl.act(req.user, req.params.eventId, req.body || {}));
 
 
 // ==================== GESTION ÉVÉNEMENTS ====================
@@ -280,7 +264,13 @@ exports.getAllEvents = async (req, res) => {
     const offset = (page - 1) * parseInt(limit);
 
     const where = {};
-    if (status) where.status = status;
+    const hidden = state => sequelize.literal(`EXISTS (SELECT 1 FROM campaign_controls cc WHERE cc.event_id="Event".id AND cc.state='${state}')`);
+    if (status === 'deleted') where[Op.and] = [hidden('deleted')];
+    else {
+      where[Op.and] = [sequelize.literal(campaignControl.VISIBLE('"Event"'))];
+      if (status === 'disabled') where[Op.and].push({ status: 'paused' });
+      else if (status) where.status = status;
+    }
     if (organizer_id) where.organizer_id = organizer_id;
     if (archived === 'true') where.archived_at = { [Op.ne]: null };
     if (archived === 'false') where.archived_at = null;
@@ -304,6 +294,8 @@ exports.getAllEvents = async (req, res) => {
       offset
     });
 
+    const controls = await campaignControl.forEvents(events.rows.map(row => row.id));
+    for (const row of events.rows) row.setDataValue('control', controls.get(row.id) || null);
     res.json({
       total:      events.count,
       page:       parseInt(page),
@@ -378,6 +370,12 @@ exports.updateEvent = async (req, res) => {
       }
       if (commission_rate !== undefined) {
         await changeCommissionLocked(locked,req.user,{commission_rate,reason:commission_reason??reason},transaction);
+      }
+      if (status !== undefined && status !== locked.status) {
+        // Retirer du site ou remettre en ligne passe par le contrôle de campagne, avec motif et avis.
+        if (status !== 'closed') throw fail('Utilisez « Désactiver » ou « Réactiver » pour cette campagne.',409);
+        if (locked.status === 'paused') throw fail('Réactivez la campagne avant de la clôturer.',409);
+        await campaignControl.log(req.user,'CAMPAIGN_CLOSED','campaign',locked.id,'Campagne clôturée',{},transaction);
       }
       await locked.update(updates,{transaction});
       return locked;

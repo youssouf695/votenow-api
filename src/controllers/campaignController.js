@@ -7,7 +7,7 @@ async function owned(id,user,transaction){
  const row=await Event.findOne({where:{id,organizer_id:user.id},transaction,...(transaction?{lock:transaction.LOCK.UPDATE}:{})});
  if(!row)throw fail('Campagne introuvable',404);return row;
 }
-function error(res,err){ return res.status(err.status||500).json({error:err.status?err.message:'Configuration de campagne indisponible'}); }
+function error(res,err){ return res.status(err.status||500).json({error:err.status?err.message:'Configuration de campagne indisponible',...(err.status&&err.code?{code:err.code}:{})}); }
 exports.getSite=async(req,res)=>{try{
  const event=await owned(req.params.id,req.user);
  const categories=await CampaignCategory.findAll({where:{event_id:event.id},order:[['position','ASC']]});
@@ -45,6 +45,10 @@ exports.saveSite=async(req,res)=>{try{
 exports.archive=async(req,res)=>{try{
  await sequelize.transaction(async transaction=>{
  const event=await owned(req.params.id,req.user,transaction);
+ if(!event.archived_at&&req.user.role!=='admin')await require('../services/campaignControl').assertArchivable(event.id,transaction);
  if(!event.archived_at)await event.update({status:'closed',archived_at:new Date()},{transaction});
  });res.json({message:'Campagne archivée. Son historique est conservé.'});
 }catch(err){error(res,err);}};
+const control=action=>async(req,res)=>{try{res.json(await action(require('../services/campaignControl'),req));}catch(err){error(res,err);}};
+exports.remove=control((service,req)=>service.remove(req.user,req.params.id));
+exports.requestStop=control((service,req)=>service.requestStop(req.user,req.params.id,req.body||{}));

@@ -98,6 +98,9 @@ exports.getEventById = async (req, res) => {
       return res.status(404).json({ error: 'Événement non trouvé' });
     }
 
+    const control = require('../services/campaignControl');
+    event.setDataValue('control', (await control.forEvents([event.id])).get(event.id) || null);
+    event.setDataValue('can_delete', (await control.deletable([event.id])).has(event.id));
     res.json({ event });
   } catch (error) {
     console.error('Erreur getEventById:', error);
@@ -144,7 +147,8 @@ exports.getMyEvents = async (req, res) => {
     const { status, page = 1, limit = 20 } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
-    const where = { organizer_id: req.user.id };
+    const control = require('../services/campaignControl');
+    const where = { organizer_id: req.user.id, [Op.and]: [sequelize.literal(control.VISIBLE('"Event"'))] };
     if (status) where.status = status;
 
     const events = await Event.findAndCountAll({
@@ -164,6 +168,12 @@ exports.getMyEvents = async (req, res) => {
     if(events.rows.length){const [progress]=await sequelize.query('SELECT event_id,step,completed,revision,published_at,data FROM campaign_setups WHERE event_id IN (:ids)',{replacements:{ids:events.rows.map(e=>e.id)}});for(const e of events.rows){const p=progress.find(p=>p.event_id===e.id);if(p&&!p.published_at&&e.status==='draft'){e.setDataValue('setup_progress',{step:p.step,completed:p.completed,revision:p.revision});e.setDataValue('title',p.data.basics.title.trim()||e.title);e.setDataValue('cover_image_url',p.data.basics.cover_image_url||null);e.setDataValue('avatar_url',p.data.basics.avatar_url||null);}}
       const [waiting]=await sequelize.query("SELECT event_id,count(*)::integer AS total FROM campaign_applications WHERE status='pending' AND event_id IN (:ids) GROUP BY event_id",{replacements:{ids:events.rows.map(e=>e.id)}});
       for(const e of events.rows)e.setDataValue('pending_applications',waiting.find(w=>w.event_id===e.id)?.total||0);
+    }
+    const ids = events.rows.map(row => row.id);
+    const [controls, deletable] = await Promise.all([control.forEvents(ids), control.deletable(ids)]);
+    for (const row of events.rows) {
+      row.setDataValue('control', controls.get(row.id) || null);
+      row.setDataValue('can_delete', deletable.has(row.id));
     }
     res.json({
       events: events.rows,
@@ -237,8 +247,9 @@ exports.getPublicEventBySlug = async (req, res) => {
       }]
     });
 
-    if (!event) {
-      return res.status(404).json({ error: 'Événement non trouvé' });
+    if (!event || event.status === 'paused') {
+      const removed = await require('../services/campaignControl').unavailable(slug);
+      return res.status(404).json({ error: removed ? 'Campagne indisponible' : 'Événement non trouvé', ...(removed ? { code: 'CAMPAIGN_UNAVAILABLE' } : {}) });
     }
 
     // Ne montrer que les événements publiés

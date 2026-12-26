@@ -4,6 +4,9 @@ const eventController = require('../controllers/eventController');
 const { auth, authorize } = require('../middleware/auth');
 
 const router = express.Router();
+const {hideDeleted}=require('../services/campaignControl');
+router.param('id',hideDeleted);
+router.param('eventId',hideDeleted);
 const applications=require('../controllers/campaignApplicationController');
 const {rateLimit:applicationLimit}=require('../middleware/rateLimit');
 const publicLimit=(scope,limit)=>applicationLimit({scope,limit,seconds:3600,identify:req=>req.ip});
@@ -50,9 +53,8 @@ router.put('/:id/site/draft', authorize('organizer', 'admin'), siteDraft((s,req)
 router.delete('/:id/site/draft', authorize('organizer', 'admin'), siteDraft((s,req)=>s.remove(req.user,req.params.id)));
 router.post('/:id/archive', authorize('organizer', 'admin'), campaignController.archive);
 
-router.delete('/:id', authorize('organizer', 'admin'), (req, res) => {
-  return res.status(409).json({ error: 'Une campagne ne peut pas être supprimée. Clôturez-la pour conserver son historique.' });
-});
+router.delete('/:id', authorize('organizer', 'admin'), campaignController.remove);
+router.post('/:id/stop-request', authorize('organizer'), applicationLimit({scope:'campaign-stop-request',limit:10,seconds:3600,identify:req=>req.user.id}), campaignController.requestStop);
 
 // --- Gestion des événements ---
 router.post('/',

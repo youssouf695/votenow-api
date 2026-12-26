@@ -275,10 +275,10 @@ test('grand livre et fiche : les retraits de VoteNow ne se voient que par un adm
 });
 test('un administrateur ne peut pas reprendre le compte d’un autre',{skip},async()=>{
  const target=(await admin()).user,intruder=(await admin({allowed:false})).user,controller=require('../src/controllers/adminController');
- const call=async(userId,body,action='updateUser')=>{let status=200;const res={status(code){status=code;return res;},json(){return res;}};await controller[action]({params:{userId},body,user:intruder},res);return status;};
+ const call=async(userId,body,action='updateUser')=>{let status=200;const res={status(code){status=code;return res;},json(){return res;},set(){return res;}};await controller[action]({params:{userId},body,user:intruder},res);return status;};
  for(const body of [{email:'x@example.invalid'},{password:'nouveau-passe'},{role:'organizer'}])assert.equal(await call(target.id,body),403);
  assert.equal(await call(intruder.id,{password:'nouveau-passe'}),403,'ni changer le sien sans mot de passe actuel');
- assert.equal(await call(target.id,{},'deleteUser'),403);
+ assert.equal(await call(target.id,{action:'delete',reason_code:'rules',message:'Test.'},'accountControl'),403);
  const organizer=await one("SELECT id FROM users WHERE role='organizer'");
  assert.equal(await call(organizer.id,{balance_fcfa:0}),400);
  assert.equal(await call(organizer.id,{password:'nouveau-passe'}),200);

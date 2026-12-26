@@ -26,6 +26,9 @@ async function processWithdrawal(withdrawalId,action,actor,rejection_reason,{pla
     if(await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
       {replacements:{id:snapshot.id},type:sequelize.QueryTypes.SELECT,logging:false}).then(rows=>rows.length))
       throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
+    if(action==='approve'&&snapshot.event_id&&(await sequelize.query('SELECT vn_campaign_frozen(:id) AS frozen',
+      {replacements:{id:snapshot.event_id},type:sequelize.QueryTypes.SELECT,logging:false}))[0].frozen)
+      throw Object.assign(failure('Campagne désactivée : l’argent est gelé jusqu’à la décision.',409),{code:'CAMPAIGN_FUNDS_FROZEN'});
     if (action === 'approve' && snapshot.status === 'processing') {
       const operation = await KpayOperation.findOne({ where: { kind: 'PAYOUT', domain_id: snapshot.id } });
       if (!operation) throw failure('Opération prestataire introuvable pour ce retrait.', 409);

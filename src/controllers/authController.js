@@ -71,7 +71,9 @@ exports.me = async (req, res) => {
         phone: req.user.phone,
         avatar_url: req.user.avatar_url,
         created_at: req.user.created_at,
-        is_verified: req.user.is_verified
+        is_verified: req.user.is_verified,
+        restriction: req.restriction?.access==='blocked'
+          ? {access:'blocked',reason_code:req.restriction.reason_code,message:req.restriction.message,conversation:req.restriction.claim_id} : null
       }
     });
   } catch (error) {

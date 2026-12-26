@@ -74,6 +74,22 @@ async function create(user,input){
   return {reference:id,first_message:first.id};
  });
 }
+// Fil ouvert ou poursuivi par VoteNow pour prévenir une personne d'une décision ; elle peut y répondre.
+async function openOrReuse(user,{event=null,claim=null,category,subject},tx){
+ const existing=claim&&await one("SELECT id,organizer_id FROM financial_claims WHERE id=$1 AND organizer_id=$2 AND status<>'closed' FOR UPDATE",[claim,user],tx);
+ return existing||one(`INSERT INTO financial_claims(id,organizer_id,event_id,subject,category,priority,last_activity_at)
+  VALUES($1,$2,$3,$4,$5,2,clock_timestamp()) RETURNING id,organizer_id`,[makeId(),user,event,String(subject||'VoteNow').slice(0,150),category],tx);
+}
+async function notice(actor,{user,body,...thread},tx){
+ const claim=await openOrReuse(user,thread,tx);
+ await append(claim,actor,'admin',body,null,tx,{status:'documents'});
+ return claim.id;
+}
+async function request(user,{body,...thread},tx){
+ const claim=await openOrReuse(user.id,thread,tx);
+ await append(claim,user,'user',body,null,tx,{status:'open'});
+ return claim.id;
+}
 function filtersFor(input,admin){
  const status=input.status||null,filter=input.filter||'all';if(status&&!statuses.has(status))throw fail('Statut invalide.');
  if(!['all','unread','waiting_reply','working','closed'].includes(filter))throw fail('Filtre invalide.');
@@ -180,4 +196,4 @@ async function detail(user,key,admin){await requireReady();const c=await scoped(
  c.assigned_admin?one('SELECT full_name FROM users WHERE id=$1',[c.assigned_admin]):null]);
  const [reads,audit,participant]=admin?await Promise.all([q(`SELECT u.full_name AS administrator,last_message_id,read_at FROM financial_claim_reads r JOIN users u ON u.id=r.reader_id WHERE claim_id=$1`,[key]),q(`SELECT a.action,a.reason,a.previous,a.next,a.created_at,u.full_name AS administrator FROM conversation_admin_audit a JOIN users u ON u.id=a.actor_id WHERE a.conversation_id=$1 ORDER BY a.id DESC LIMIT 50`,[key]),one('SELECT full_name,email FROM users WHERE id=$1',[c.organizer_id])]):[[],[],null];
  return {reference:key,subject:c.subject,category:c.category,status:c.status,priority:admin?c.priority:null,assigned_admin:admin?assignment?.full_name||null:null,participant,campaign:campaign[0]?{reference:campaign[0].slug,title:campaign[0].title}:null,operation:operation?{kind:operation.kind,status:operation.status,amount_fcfa:operation.expected_amount,provider:admin?operation.provider:undefined}:null,reads,audit};}
-module.exports={create,list,counters,messages,markRead,reply,adminUpdate,detail,ready};
+module.exports={create,list,counters,messages,markRead,reply,adminUpdate,detail,ready,notice,request};

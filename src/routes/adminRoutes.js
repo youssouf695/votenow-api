@@ -93,7 +93,8 @@ router.get('/users', [
   query('limit').optional().isInt({ min: 1, max: 100 }),
   query('role').optional().isIn(['admin', 'organizer']),
   query('verified').optional().isBoolean(),
-  query('suspended').optional().isIn(['true','false'])
+  query('suspended').optional().isIn(['true','false']),
+  query('deleted').optional().isIn(['true'])
 ], adminController.getUsers);
 
 /**
@@ -128,12 +129,11 @@ router.put('/users/:userId', [
 ], adminController.updateUser);
 
 /**
- * @route   DELETE /api/admin/users/:userId
- * @desc    Supprimer un utilisateur
+ * @route   POST /api/admin/users/:userId/control
+ * @desc    Bloquer, débloquer, supprimer (sans effacer) ou restaurer un compte
  */
-router.delete('/users/:userId', [
-  param('userId').isUUID()
-], adminController.deleteUser);
+const controlLimit=rateLimit({scope:'admin-control',limit:60,seconds:3600,identify:req=>req.user.id});
+router.post('/users/:userId/control', controlLimit, adminController.accountControl);
 
 // ==================== GESTION DES ÉVÉNEMENTS ====================
 
@@ -144,7 +144,7 @@ router.delete('/users/:userId', [
 router.get('/events', [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
-  query('status').optional().isIn(['draft', 'active', 'paused', 'closed']),
+  query('status').optional().isIn(['draft', 'active', 'paused', 'closed', 'disabled', 'deleted']),
   query('organizer_id').optional().isUUID(),
   query('archived').optional().isIn(['true', 'false']),
   query('search').optional().isString()
@@ -162,6 +162,9 @@ router.patch('/events/:eventId/commercial-supplement',[
   body('reason').isString().isLength({min:10,max:1000})
 ],campaignCommission.updateSupplement);
 router.get('/events/:eventId', [param('eventId').isUUID()], adminController.getEventDetails);
+
+router.get('/events/:eventId/control', adminController.getCampaignControl);
+router.post('/events/:eventId/control', controlLimit, adminController.campaignControl);
 
 router.put('/events/:eventId', [
   param('eventId').isUUID(),

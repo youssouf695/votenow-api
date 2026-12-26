@@ -4,6 +4,7 @@ const voteController = require('../controllers/voteController');
 const { auth, authorize } = require('../middleware/auth');
 
 const router = express.Router();
+router.param('eventId',require('../services/campaignControl').hideDeleted);
 const publishedCampaign=require('../middleware/publishedCampaign');
 
 // ==================== ROUTES PUBLIQUES ====================

@@ -7,7 +7,7 @@ test('real Express routes enforce auth, expose beneficiaries and validate galler
  models.User.findByPk=async id=>({id,role:id,is_verified:true});
  models.WithdrawalBeneficiary.findAll=async()=>[{id:'beneficiary',phone:'237699111222',full_name:'Beneficiary Fixture',method:'orange_money',verification_hash:'must-not-leak'}];
  models.Event.findOne=async q=>q.where.id==='11111111-1111-4111-8111-111111111111'&&q.where.organizer_id==='organizer'?{id:q.where.id}:null;
- sequelize.query=async()=>[[{hits:1,retry_after:1}],{}];
+ sequelize.query=async sql=>/campaign_controls|user_restrictions/.test(sql)?[]:[[{hits:1,retry_after:1}],{}];
  process.env.CLOUDINARY_CLOUD_NAME='fixture-cloud';process.env.CLOUDINARY_API_KEY='fixture-api';process.env.CLOUDINARY_API_SECRET='fixture-secret';
  axios.post=async()=>({data:{secure_url:'https://res.cloudinary.com/fixture-cloud/image/upload/example.webp'}});
  const server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const base=`http://127.0.0.1:${server.address().port}`;

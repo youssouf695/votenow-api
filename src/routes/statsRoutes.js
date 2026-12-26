@@ -4,6 +4,7 @@ const statsController = require('../controllers/statsController');
 const { auth, authorize } = require('../middleware/auth');
 
 const router = express.Router();
+router.param('eventId',require('../services/campaignControl').hideDeleted);
 
 router.use(auth);
 

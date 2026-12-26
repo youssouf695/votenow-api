@@ -81,7 +81,7 @@ async function decide(actor,id,input){
    if(input.action==='suspend'&&restriction?.suspended)throw Object.assign(new Error('Ce compte est déjà suspendu. Consultez son dossier avant toute modification.'),{status:409});
    if(input.action==='reactivate'&&(!restriction?.suspended||!restriction.reason?.startsWith(marker)))throw Object.assign(new Error('La suspension ne provient pas de cette alerte; réactivation refusée.'),{status:409});
    await read(`INSERT INTO user_restrictions(user_id,suspended,reason,updated_by) VALUES($1,$2,$3,$4)
-    ON CONFLICT(user_id) DO UPDATE SET suspended=excluded.suspended,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=now()`,[a.user_id,input.action==='suspend',`${marker} ${input.reason.trim()}`.slice(0,500),actor.id],tx);
+    ON CONFLICT(user_id) DO UPDATE SET suspended=excluded.suspended,level='suspended',reason_code=NULL,message=NULL,reason=excluded.reason,updated_by=excluded.updated_by,updated_at=now()`,[a.user_id,input.action==='suspend',`${marker} ${input.reason.trim()}`.slice(0,500),actor.id],tx);
   }
   const status=input.action==='dismiss'?'dismissed':input.action==='confirm'?'confirmed':a.status;
   await read('UPDATE security_alerts SET status=$2,decision_reason=$3,decided_by=$4,decided_at=now() WHERE id=$1',[a.id,status,input.reason.trim(),actor.id],tx);
