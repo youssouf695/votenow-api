@@ -122,6 +122,7 @@ test('remboursement après une correction : chacun rend exactement ce qu’il a 
 
 test('une hausse héritée ou par l’ancienne voie ne touche pas une campagne qui a déjà des votes payés',{skip},async()=>{
  const legacy=require('../src/services/campaignCommission'),owner=await user(),voted=await campaign(owner),fresh=await campaign(owner);await paid(voted,1000);
+ await seed('INSERT INTO commercial_commission_settings(singleton,default_rate) VALUES(true,15) ON CONFLICT DO NOTHING');
  const reason='Nouveau taux convenu';
  await legacy.setOrganizer(admin,owner.id,{commission_rate:20,reason});
  assert.deepEqual([await rate(voted.id),await rate(fresh.id)],[15,20]);
