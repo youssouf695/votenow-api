@@ -24,16 +24,18 @@ async function messages(user){
  return {unread:counters.unread_conversations,items:list.items.map(row=>({key:row.reference,title:row.subject,person:row.interlocutor,at:row.last_activity_at,
   unread:Number(row.unread_count)>0,complaint:COMPLAINTS.has(row.category)}))};
 }
-// Une alerte redevient nouvelle dès que sa situation change : son repère contient le nombre et le ton.
+// Une alerte redevient nouvelle dès que sa situation change : son repère suit le dernier événement.
 async function currentAlerts(){
  const [state,[pending]]=await Promise.all([health.status(),
-  read("SELECT count(*)::int AS count,coalesce(sum(amount_fcfa),0)::bigint AS amount FROM withdrawals WHERE status='pending' AND processing_mode IS DISTINCT FROM 'automatic'")]);
- const list=state.checks.filter(row=>row.tone!=='success').map(row=>({...row,key:[row.code,row.provider,row.tone,row.count].filter(Boolean).join(':')}));
- if(pending.count)list.push({code:'pending_withdrawals',tone:'warning',count:pending.count,amount:Number(pending.amount),key:`pending_withdrawals:${pending.count}`});
+  read("SELECT count(*)::int AS count,coalesce(sum(amount_fcfa),0)::bigint AS amount,extract(epoch FROM max(created_at))::bigint AS mark FROM withdrawals WHERE status='pending' AND processing_mode IS DISTINCT FROM 'automatic'")]);
+ const list=state.checks.filter(row=>row.tone!=='success').map(row=>({...row,key:[row.code,row.provider,row.tone,row.count,row.mark].filter(Boolean).join(':')}));
+ if(pending.count)list.push({code:'pending_withdrawals',tone:'warning',count:pending.count,amount:Number(pending.amount),key:`pending_withdrawals:${pending.count}:${pending.mark}`});
  return {level:state.level,to_check:state.to_check,list};
 }
 async function alerts(user){
  const {list}=await currentAlerts();
+ // Une situation réglée est oubliée : si elle revient, elle est de nouveau annoncée.
+ await read("DELETE FROM admin_inbox_seen WHERE admin_id=$1 AND topic='alerts' AND item_key<>ALL($2::text[])",[user.id,list.map(row=>row.key)]);
  const known=new Set((await read("SELECT item_key FROM admin_inbox_seen WHERE admin_id=$1 AND topic='alerts'",[user.id])).map(row=>row.item_key));
  const items=list.map(row=>({...row,unread:!known.has(row.key)}));
  return {unread:items.filter(row=>row.unread).length,items};

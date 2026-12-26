@@ -37,7 +37,11 @@ test('Santé, nouveautés, décompte et journal',{skip},async t=>{
   const blocked=await find('blocked_payments');
   assert.equal(blocked.tone,'warning');assert.equal(blocked.count-start.count,1);assert.equal(blocked.amount-start.amount,2500);
   await inbox.markRead(admin,{topic:'alerts'});assert.equal((await inbox.summary(admin)).alerts.unread,0);
-  await operation();assert.equal((await inbox.summary(admin)).alerts.unread,1);
+  const extra=await operation();assert.equal((await inbox.summary(admin)).alerts.unread,1);
+  // Même nombre, mais un autre paiement : l'alerte est de nouveau annoncée.
+  await inbox.markRead(admin,{topic:'alerts'});await seed("UPDATE kpay_operations SET status='FAILED' WHERE id=$1",[extra.id]);
+  await put('kpay_operations',{...extra,id:randomUUID(),domain_id:randomUUID(),external_id:randomUUID(),request_key:randomUUID(),fingerprint:randomUUID(),created_at:new Date(Date.now()+5000)});
+  assert.equal((await inbox.summary(admin)).alerts.unread,1);
   const enabled=(await rows('SELECT id FROM provider_accounts WHERE enabled')).map(row=>row.id);
   t.after(()=>seed('UPDATE provider_accounts SET enabled=true WHERE id=ANY($1::uuid[])',[enabled]));
   await seed("UPDATE provider_accounts SET enabled=false WHERE environment='production'");

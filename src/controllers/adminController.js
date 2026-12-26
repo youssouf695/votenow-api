@@ -210,7 +210,7 @@ exports.updateUser = async (req, res) => {
 
     const updates = {};
     if (role !== undefined) updates.role = role;
-    if (is_verified !== undefined) updates.is_verified = is_verified;
+    if (is_verified !== undefined) updates.is_verified = [true, 1, 'true', '1'].includes(is_verified);
     if (full_name !== undefined) updates.full_name = full_name;
     if (email !== undefined) updates.email = email;
     if (phone !== undefined) updates.phone = phone;
@@ -226,7 +226,7 @@ exports.updateUser = async (req, res) => {
     // Chaque changement d'accès laisse une trace, sans l'adresse ni le mot de passe.
     const traces = [
       updates.role && updates.role !== user.role && [updates.role === 'admin' ? 'ACCOUNT_PROMOTED' : 'ACCOUNT_DEMOTED', 'Rôle modifié'],
-      updates.is_verified !== undefined && String(updates.is_verified) !== String(user.is_verified) && [String(updates.is_verified) === 'true' ? 'ACCOUNT_VERIFIED' : 'ACCOUNT_UNVERIFIED', 'Vérification modifiée'],
+      updates.is_verified !== undefined && updates.is_verified !== Boolean(user.is_verified) && [updates.is_verified ? 'ACCOUNT_VERIFIED' : 'ACCOUNT_UNVERIFIED', 'Vérification modifiée'],
       updates.email && updates.email !== user.email && ['ACCOUNT_EMAIL_CHANGED', 'Adresse e-mail modifiée'],
       updates.password_hash && ['ACCOUNT_PASSWORD_CHANGED', 'Mot de passe modifié']
     ].filter(Boolean);

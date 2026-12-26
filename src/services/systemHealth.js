@@ -24,16 +24,20 @@ async function status(){
    (SELECT coalesce(sum(expected_amount),0) FROM kpay_operations WHERE environment='production' AND kind<>'PAYOUT' AND status IN ${BLOCKED}) AS blocked_amount,
    (SELECT count(*) FROM withdrawals w WHERE ${stuck}) AS stuck,
    (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE ${stuck}) AS stuck_amount,
-   (SELECT count(*) FROM security_alerts WHERE status='pending') AS security`);
- const {blocked,blocked_amount,stuck:late,stuck_amount,security}=number(counts);
+   (SELECT count(*) FROM security_alerts WHERE status='pending') AS security,
+   (SELECT extract(epoch FROM max(created_at))::bigint FROM kpay_operations WHERE environment='production' AND kind<>'PAYOUT' AND status IN ${BLOCKED}) AS blocked_mark,
+   (SELECT extract(epoch FROM max(created_at))::bigint FROM withdrawals w WHERE ${stuck}) AS stuck_mark,
+   (SELECT sum(id*1000+occurrence_count)::bigint FROM security_alerts WHERE status='pending') AS security_mark`);
+ const {blocked,blocked_amount,stuck:late,stuck_amount,security,blocked_mark,stuck_mark,security_mark}=number(counts);
  const accounts=await providers(),debts=await owed();
  const known=accounts.filter(row=>row.total!==null),held=known.reduce((sum,row)=>sum+Number(row.total),0);
  const complete=accounts.length>0&&known.length===accounts.length,gap=Math.max(0,debts.total-held);
+ // mark change à chaque nouvel événement : une alerte déjà vue redevient alors nouvelle.
  const checks=[
-  {code:'blocked_payments',tone:blocked?'warning':'success',count:blocked,amount:blocked_amount},
-  {code:'coverage',tone:!gap?'success':complete?'danger':'warning',held,owed:debts.total,gap,complete},
-  {code:'stuck_withdrawals',tone:late?'warning':'success',count:late,amount:stuck_amount},
-  {code:'security_alerts',tone:security?'warning':'success',count:security},
+  {code:'blocked_payments',tone:blocked?'warning':'success',count:blocked,amount:blocked_amount,mark:blocked_mark},
+  {code:'coverage',tone:!gap?'success':complete?'danger':'warning',held,owed:debts.total,gap,complete,mark:Math.ceil(gap/10000)},
+  {code:'stuck_withdrawals',tone:late?'warning':'success',count:late,amount:stuck_amount,mark:stuck_mark},
+  {code:'security_alerts',tone:security?'warning':'success',count:security,mark:security_mark},
  ];
  if(!accounts.some(row=>row.answering))checks.push({code:'no_provider',tone:'danger'});
  for(const row of accounts){
