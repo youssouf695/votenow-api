@@ -24,8 +24,8 @@ const User = sequelize.define('User', {
     allowNull: false
   },
   role: {
-    type: DataTypes.ENUM('admin', 'organizer', 'voter'),
-    defaultValue: 'voter'
+    type: DataTypes.ENUM('admin', 'organizer'),
+    defaultValue: 'organizer'
   },
   password_hash: {
     type: DataTypes.TEXT

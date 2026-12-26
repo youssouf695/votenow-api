@@ -50,7 +50,7 @@ test('inscription, première campagne, WhatsApp, consentement et notifications p
    assert.equal((await outreach.markAllRead(admin)).unread,0);assert.ok((await outreach.counters(second)).unread>=2);
 
    // Partenaire : une notification et un e-mail par événement, selon sa préférence.
-   const owner=await make('voter'),partnerId=String((await outreach.list(admin,{limit:1})).items[0].id).replace(/.{6}$/,'ZZZZZZ');
+   const owner=await make('organizer'),partnerId=String((await outreach.list(admin,{limit:1})).items[0].id).replace(/.{6}$/,'ZZZZZZ');
    await db.query("INSERT INTO partners(id,user_id,referral_code,status) VALUES($1,$2,$3,'pending_agreement')",{bind:[partnerId,owner.id,'ESSAI'+crypto.randomInt(1000,9999)]});
    const notify=()=>db.query("INSERT INTO partner_notifications(partner_id,kind,organizer_id) VALUES($1,'new_referral',$2) ON CONFLICT DO NOTHING",{bind:[partnerId,user.id]});
    await notify();await notify();

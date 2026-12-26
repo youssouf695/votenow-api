@@ -20,7 +20,7 @@ test('messagerie : échanges, compteurs, pièces jointes, réouverture, confiden
   db.transaction=async work=>{const name=`t${++point}`;await db.query(`SAVEPOINT ${name}`);try{return await work(tx)}catch(error){await db.query(`ROLLBACK TO SAVEPOINT ${name}`);throw error}};
   try{
    const make=role=>User.create({full_name:`Essai ${role}`,email:`${crypto.randomUUID()}@example.invalid`,password_hash:'x',role},{transaction:tx});
-   const admin=await make('admin'),user=await make('voter'),other=await make('organizer'),missing={status:404};
+   const admin=await make('admin'),user=await make('organizer'),other=await make('organizer'),missing={status:404};
    const before=(await conversations.counters(admin,true)).needs_admin;
    const request_id=claims.id(),input={subject:'Essai',category:'payment',message:'Bonjour',request_id};
    const {reference:key,first_message}=await conversations.create(user,input);

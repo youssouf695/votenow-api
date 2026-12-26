@@ -12,12 +12,11 @@ const { campaignVotePrice } = require('../services/campaignVotePrice');
 exports.getDashboard = async (req, res) => {
   try {
     const [
-      totalUsers, totalOrganizers, totalVoters, totalAdmins,
+      totalUsers, totalOrganizers, totalAdmins,
       totalEvents, activeEvents, draftEvents, closedEvents
     ] = await Promise.all([
       User.count(),
       User.count({ where: { role: 'organizer' } }),
-      User.count({ where: { role: 'voter' } }),
       User.count({ where: { role: 'admin' } }),
       Event.count(),
       Event.count({ where: { status: 'active' } }),
@@ -52,7 +51,6 @@ exports.getDashboard = async (req, res) => {
       users: {
         total:            totalUsers,
         organizers:       totalOrganizers,
-        voters:           totalVoters,
         admins:           totalAdmins,
         new_last_30days:  newUsers
       },

@@ -82,7 +82,7 @@ router.get('/overview', async (req,res)=>{
 router.get('/users', [
   query('page').optional().isInt({ min: 1 }),
   query('limit').optional().isInt({ min: 1, max: 100 }),
-  query('role').optional().isIn(['admin', 'organizer', 'voter']),
+  query('role').optional().isIn(['admin', 'organizer']),
   query('verified').optional().isBoolean(),
   query('suspended').optional().isIn(['true','false'])
 ], adminController.getUsers);
@@ -109,7 +109,7 @@ router.post('/users/:userId/withdrawals',beneficiaryBody,[
  */
 router.put('/users/:userId', [
   param('userId').isUUID(),
-  body('role').optional().isIn(['admin', 'organizer', 'voter']),
+  body('role').optional().isIn(['admin', 'organizer']),
   body('is_verified').optional().isBoolean(),
   body('balance_fcfa').optional().isInt({ min: 0 }),
   body('full_name').optional().isString(),
