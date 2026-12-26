@@ -31,7 +31,7 @@ const list=async(id,filter)=>(await refunds.transfers(id,{filter})).transfers;
 before(async()=>{
  if(skip)return;
  process.env.PAYMENT_PROVIDER_MANAGER_ENABLED='true';
- await local();await script('campaign-control.sql');await script('campaign-refund.sql');await script('campaign-refund.sql');await script('withdrawal-campaign-ledger.sql');await script('campaign-refund-reference.sql');
+ await local();await script('campaign-control.sql');await script('campaign-refund.sql');await script('campaign-refund.sql');await script('withdrawal-campaign-ledger.sql');await script('campaign-refund-reference.sql');await script('campaign-commission-changes.sql');
  require('../src/services/email').sendTransactionalEmail=async()=>{};
  require('../src/services/paymentProviders/runtime').environment=()=>'production';
  const sponsored=require('../src/services/sponsoredPayout'),manager=require('../src/services/paymentProviders/manager');
@@ -46,7 +46,7 @@ before(async()=>{
 beforeEach(async()=>{
  if(skip)return;
  sent=[];cash=1000000;answer=null;
- await seed('TRUNCATE organizer_debt_payments,organizer_debts,campaign_refund_items,campaign_refund_transfers,campaign_refunds,campaign_controls,financial_book,kpay_operations,payments,votes,withdrawals,wallet_entries,wallet_accounts,provider_accounts,payment_providers CASCADE');
+ await seed('TRUNCATE organizer_debt_payments,organizer_debts,campaign_refund_items,campaign_refund_transfers,campaign_refunds,campaign_controls,campaign_commission_changes,financial_book,kpay_operations,payments,votes,withdrawals,wallet_entries,wallet_accounts,provider_accounts,payment_providers CASCADE');
  await put('payment_providers',{id:randomUUID(),code:'campay',enabled:true});
  await put('provider_accounts',{id:account,provider_code:'campay',account_key:'test',environment:'production',enabled:true});
  admin=await user('admin');
@@ -149,6 +149,16 @@ test('envoi incertain : jamais renvoyé, marqué à la main, et une confirmation
  const operation=await op(t.id);
  const late=await kpay.applyEvent({event:'payout.completed',status:'COMPLETED',externalId:operation.external_id,paymentId:'p1',amount:operation.expected_amount,currency:'XAF',feeAmount:FEE,netAmount:operation.target_net},false,true,'campay');
  assert.equal(late.error_code,'LOCAL_FINAL_STATE');assert.equal(await ledger(`voter_refund_payable:${c.id}`),0);
+});
+
+test('envoi connu du prestataire mais sans résultat confirmé : pas de marquage à la main',{skip},async()=>{
+ const owner=await user(),c=await campaign(owner);await paid(c,5000);
+ await disable(c.id);await act(c.id,'refund');await refunds.sweep();
+ const [t]=await list(c.id,'waiting');
+ await seed("UPDATE kpay_operations SET status='UNKNOWN' WHERE id=$1",[(await op(t.id)).id]);
+ await assert.rejects(act(c.id,'refund_mark',{transfer:t.id,reference:'MP2612.8888'}),/pas encore confirmé/);
+ await confirm(await op(t.id),'FAILED');
+ await act(c.id,'refund_mark',{transfer:t.id,reference:'MP2612.8888'});
 });
 
 test('trésorerie insuffisante : l’envoi attend puis repart ; un paiement tardif rejoint le remboursement',{skip},async()=>{

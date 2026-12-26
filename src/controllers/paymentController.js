@@ -379,11 +379,12 @@ exports.getEventPayments = async (req, res) => {
             status: 'success',
         };
 
-        const [gross, commission, net, count] = await Promise.all([
+        const [gross, commission, net, count, [{corrected}]] = await Promise.all([
             Payment.sum('amount_fcfa', {where: success}),
             Payment.sum('commission_amount', {where: success}),
             Payment.sum('net_to_organizer', {where: success}),
             Payment.count({where: success}),
+            Payment.sequelize.query(`SELECT ${require('../services/commissionAdjusted')('$1')} AS corrected`,{bind:[eventId],type:'SELECT'}),
         ]);
 
         return res.json({
@@ -393,8 +394,8 @@ exports.getEventPayments = async (req, res) => {
             totalPages: Math.ceil(payments.count / limit),
             summary: {
                 total_collected: Number(gross || 0),
-                total_commission: Number(commission || 0),
-                total_net: Number(net || 0),
+                total_commission: Number(commission || 0) + Number(corrected),
+                total_net: Number(net || 0) - Number(corrected),
                 success_count: count,
             },
         });

@@ -28,6 +28,8 @@ router.get('/public/id/:id', eventController.getPublicEventById); // ← Nouvell
 router.use(auth);
 router.get('/commission/current', authorize('organizer'), require('../controllers/campaignCommissionController').getCurrent);
 router.get('/:eventId/commission', authorize('organizer'), require('../controllers/campaignCommissionController').getOrganizer);
+router.get('/:eventId/commission/changes', authorize('organizer'), require('../controllers/campaignCommissionController').getOwnChanges);
+router.post('/:eventId/commission/changes', authorize('organizer'), applicationLimit({scope:'commission-answer',limit:30,seconds:3600,identify:req=>req.user.id}), require('../controllers/campaignCommissionController').answerChange);
 
 router.get('/:id/applications',authorize('organizer','admin'),applications.list);
 router.get('/:id/applications/:applicationId',authorize('organizer','admin'),applications.detail);

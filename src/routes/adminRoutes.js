@@ -168,6 +168,9 @@ router.get('/events', [
  */
 router.get('/events/:eventId/commission', campaignCommission.getAdmin);
 router.patch('/events/:eventId/commission', campaignCommission.updateAdmin);
+router.get('/events/:eventId/commission/changes', campaignCommission.getChanges);
+router.post('/events/:eventId/commission/changes', controlLimit, campaignCommission.change);
+router.post('/events/:eventId/commission/changes/cancel', controlLimit, campaignCommission.cancelChange);
 router.get('/events/:eventId/commercial-supplement', [param('eventId').isUUID()], campaignCommission.getSupplement);
 router.patch('/events/:eventId/commercial-supplement',[
   param('eventId').isUUID(),body('rate').isFloat({min:0,max:999.99}),body('card_enabled').isBoolean(),

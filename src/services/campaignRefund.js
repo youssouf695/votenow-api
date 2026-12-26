@@ -12,16 +12,19 @@ const UNCERTAIN=['UNKNOWN','RECONCILIATION'];
 const RETRY_SECONDS=120,PER_SWEEP=5;
 
 // Seuls les paiements réellement encaissés sont rendus : Mobile Money confirmé en production ou VoteNow Card.
+const adjusted=require('./commissionAdjusted');
 const PAID=`FROM payments p LEFT JOIN kpay_operations o ON o.kind='DEPOSIT' AND o.domain_id=p.id
  LEFT JOIN wallet_accounts w ON w.user_id=p.wallet_user_id AND p.method='votenow_card'
  WHERE p.event_id=$1 AND p.status='success' AND NOT EXISTS(SELECT 1 FROM campaign_refund_items i WHERE i.payment_id=p.id)`;
 const REAL=`(w.id IS NOT NULL OR (o.environment='production' AND o.status='COMPLETED'))`;
 const GROSS='CASE WHEN w.id IS NOT NULL THEN p.amount_fcfa ELSE o.expected_amount END';
 
+// Commission corrigée après coup : ce que l'organisateur a vraiment gagné, et ce que VoteNow a vraiment pris.
+const correction=async(event,transaction)=>Number((await one(`SELECT ${adjusted('$1')}::bigint AS n`,[event],transaction)).n);
 async function figures(event,transaction){
  const row=await one(`SELECT count(*) FILTER(WHERE ${REAL})::int AS payments,coalesce(sum(${GROSS}) FILTER(WHERE ${REAL}),0)::bigint AS total,
   coalesce(sum(p.net_to_organizer) FILTER(WHERE ${REAL}),0)::bigint AS net,count(*) FILTER(WHERE ${REAL} IS NOT TRUE)::int AS untraced ${PAID}`,[event],transaction);
- const total=Number(row.total),net=Number(row.net),money=await campaignMoney(event,transaction),available=Math.min(net,money.remaining);
+ const total=Number(row.total),net=Number(row.net)-await correction(event,transaction),money=await campaignMoney(event,transaction),available=Math.min(net,money.remaining);
  return {payments:row.payments,total,available,votenow:total-net,missing:net-available,untraced:row.untraced};
 }
 
@@ -36,14 +39,15 @@ async function absorb(refund,transaction,first=false){
  if(!rows.length)return 0;
  const money=await campaignMoney(refund.event_id,transaction);
  const sum=pick=>rows.reduce((value,row)=>value+pick(row),0);
- const total=sum(row=>Number(row.gross)),net=sum(row=>row.net);
+ const corrected=first?await correction(refund.event_id,transaction):0;
+ const total=sum(row=>Number(row.gross)),net=sum(row=>row.net)-corrected;
  const isolated=Math.min(net,Math.max(0,money.isolated)),shared=Math.min(net-isolated,money.shared),missing=net-isolated-shared;
  // La part de VoteNow d'un vote antérieur au grand livre n'y figure pas en recette : elle n'en est pas retirée.
  const commission=await one(`SELECT coalesce(-sum(line.amount) FILTER(WHERE line.account='commercial_commission'),0)::bigint AS commission,
    coalesce(-sum(line.amount) FILTER(WHERE line.account='payment_fee'),0)::bigint AS fee
   FROM financial_book b CROSS JOIN LATERAL jsonb_to_recordset(b.lines) line(account text,amount numeric)
   WHERE b.kind IN ('mobile_vote','card_vote') AND b.source_id=ANY($1::uuid[])`,[rows.map(row=>row.id)],transaction);
- const share=Number(commission.commission),fee=Number(commission.fee);
+ const share=Number(commission.commission)+corrected,fee=Number(commission.fee);
  const lines={commercial_commission:share,payment_fee:fee,pre_coverage_collection:total-net-share-fee,[payable(refund.event_id)]:-total};
  if(isolated)lines[await debts.take(refund.organizer_id,refund.event_id,isolated,transaction)]=isolated;
  if(shared)lines[await debts.take(refund.organizer_id,null,shared,transaction)]=shared;
@@ -264,8 +268,12 @@ async function mark(actor,event,input,transaction){
  if(reference.length<4||reference.length>100)throw fail('Indiquez la référence du transfert (4 à 100 caractères).',400);
  const transfer=await find(event,input.transfer,transaction);
  if(!transfer||!(['manual','failed'].includes(transfer.status)||(transfer.status==='sending'&&UNCERTAIN.includes(transfer.operation_status))))throw fail('Cet envoi ne peut pas être marqué comme rendu.');
+ // Le prestataire connaît cet envoi mais n'a pas confirmé son échec : il peut encore aboutir.
+ if(transfer.status==='sending'&&await one(`SELECT 1 FROM kpay_operations WHERE kind='VOTE_REFUND' AND domain_id=$1 AND provider_id IS NOT NULL
+   AND (status='UNKNOWN' OR error_code='PAYOUT_FAILURE_UNVERIFIED') FOR SHARE`,[transfer.id],transaction))
+  throw fail('Le prestataire n’a pas encore confirmé le résultat de cet envoi. Réessayez dans une minute.');
  if(await one('SELECT 1 FROM campaign_refund_transfers WHERE lower(reference)=lower($1)',[reference],transaction))throw fail('Cette référence est déjà utilisée pour un autre remboursement.');
  await settle(transfer,{reference,actor:actor.id},transaction);
  return {amount:Number(transfer.amount_fcfa),reference};
 }
-module.exports={figures,prepare,launch,eligible,sending,settle,failed,sweep,view,transfers,retry,verify,mark};
+module.exports={PAID,REAL,figures,prepare,launch,eligible,sending,settle,failed,sweep,view,transfers,retry,verify,mark};

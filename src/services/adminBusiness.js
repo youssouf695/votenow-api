@@ -51,11 +51,15 @@ async function votes(current,previous,transaction){
   ];
   const campaignBefore=byCampaign.length?await read(`SELECT e.id::text AS key,${SUMS} ${VOTES} AND e.id::text=ANY($5::text[]) GROUP BY 1`,
     [...bind(previous),byCampaign.map(row=>row.key)],transaction):[];
+  // Commissions corrigées dans la période sur des votes déjà reçus ; sans moyen de paiement, elles sortent du filtre.
+  const moved=current.method?[]:await read(`SELECT c.event_id::text AS key,sum(c.adjustment_fcfa) AS amount FROM campaign_commission_changes c JOIN events e ON e.id=c.event_id
+    WHERE c.status='applied' AND ${within('c.decided_at')} AND ($3::text IS NULL OR e.candidate_mode=$3) GROUP BY 1`,[current.from,current.to,current.mode],transaction);
+  const correction=key=>moved.reduce((sum,row)=>sum+(!key||row.key===key?Number(row.amount):0),0);
   const compare=(rows,old)=>rows.map(row=>({key:row.key,...(row.title?{title:row.title}:{}),...amounts(row),
     previous_amount:Number(old.find(item=>item.key===row.key)?.amount||0)}));
   const zero={votes:0,amount:0,commission:0};
-  return {total:total[0]?amounts(total[0]):zero,previous:before[0]?amounts(before[0]):zero,
-    methods:compare(byMethod,methodBefore),modes:compare(byMode,modeBefore),campaigns:compare(byCampaign,campaignBefore),
+  return {total:{...(total[0]?amounts(total[0]):zero),commission:Number(total[0]?.commission||0)+correction()},previous:before[0]?amounts(before[0]):zero,
+    methods:compare(byMethod,methodBefore),modes:compare(byMode,modeBefore),campaigns:compare(byCampaign,campaignBefore).map(row=>({...row,commission:row.commission+correction(row.key)})),
     series:series.map(row=>({date:row.key,...amounts(row)}))};
 }
 

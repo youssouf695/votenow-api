@@ -44,7 +44,7 @@ async function collect(organizer){
   let left=Number(owner.balance_fcfa),total=0;
   for(const debt of debts){
    const own=campaigns.find(row=>row.id===debt.event_id),refund=REFUND.includes(debt.kind);
-   const sources=refund?[own,common,...campaigns.filter(row=>row!==own&&usable(row))]:usable(own)?[own]:[];
+   const sources=refund?[own,common,...campaigns.filter(row=>row!==own&&usable(row))]:usable(own)||own.funds==='refunding'?[own]:[]; // votants déjà servis : le reste règle la commission
    let due=Number(debt.amount_fcfa)-Number(debt.paid_fcfa);
    for(const source of sources){
     const amount=Math.min(due,left,Math.max(0,source.available));

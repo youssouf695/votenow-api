@@ -1,4 +1,5 @@
 const db=require('../config/database');
+const adjusted=require('./commissionAdjusted');
 const fail=(code,status=409)=>Object.assign(new Error(code),{code,status});
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 
@@ -54,13 +55,14 @@ async function campaignMoney(eventId,transaction){
    SELECT line->>'account' AS account,-sum((line->>'amount')::numeric)::bigint AS available
    FROM financial_book b CROSS JOIN LATERAL jsonb_array_elements(b.lines) line
    WHERE line->>'account' IN (SELECT 'organizer_campaign_available:'||s.id FROM events s JOIN events e ON e.organizer_id=s.organizer_id WHERE e.id=$1) GROUP BY 1
-  ) SELECT paid.*,(SELECT count(*)::int FROM payments WHERE event_id=$1 AND status='pending') AS pending,
+  ) SELECT paid.*,${adjusted('$1')}::bigint AS adjusted,(SELECT coalesce(sum(d.amount_fcfa-d.paid_fcfa),0) FROM organizer_debts d WHERE d.event_id=$1 AND d.kind='commission')::bigint AS commission_due,(SELECT count(*)::int FROM payments WHERE event_id=$1 AND status='pending') AS pending,
    coalesce((SELECT available FROM lines WHERE account='organizer_campaign_available:'||$1::text),0) AS isolated,
    u.balance_fcfa-coalesce((SELECT sum(available) FROM lines),0) AS global
   FROM paid,events e JOIN users u ON u.id=e.organizer_id WHERE e.id=$1`,[eventId],transaction);
  const money=Object.fromEntries(Object.entries(row).map(([key,value])=>[key,Number(value)]));
  const shared=Math.max(0,Math.min(money.global,money.unallocated)),remaining=money.isolated+shared;
- return {paid:money.paid,commission:money.commission,net:money.net,payments:money.payments,pending:money.pending,
-  isolated:money.isolated,shared,remaining,withdrawn:Math.max(0,money.net-remaining)};
+ const net=money.net-money.adjusted;
+ return {paid:money.paid,commission:money.commission+money.adjusted,net,payments:money.payments,pending:money.pending,
+  isolated:money.isolated,shared,remaining,withdrawn:Math.max(0,net+money.commission_due-remaining)};
 }
 module.exports={ready,positions,available,campaignMoney};

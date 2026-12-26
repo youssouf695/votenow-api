@@ -5,6 +5,7 @@ const { Op } = require('sequelize');
 const { validationResult } = require('express-validator');
 const review = require('../services/withdrawalReview');
 const withdrawalScope = require('../services/withdrawalScope');
+const commissionAdjusted = require('../services/commissionAdjusted');
 const { changeLocked: changeCommissionLocked } = require('../services/campaignCommission');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 const campaignControl = require('../services/campaignControl');
@@ -37,6 +38,9 @@ exports.getDashboard = async (req, res) => {
       raw: true
     });
 
+    const [{corrected: moved}] = await sequelize.query('SELECT coalesce(sum(adjustment_fcfa),0) AS corrected FROM campaign_commission_changes', {type: sequelize.QueryTypes.SELECT});
+    const corrected = Number(moved);
+
     const [pendingWithdrawals, pendingWithdrawalsAmount, totalVotes] = await Promise.all([
       Withdrawal.count({ where: { status: 'pending', [Op.and]: [withdrawalScope.excludePlatform()] } }),
       Withdrawal.sum('amount_fcfa', { where: { status: 'pending', [Op.and]: [withdrawalScope.excludePlatform()] } }),
@@ -67,8 +71,8 @@ exports.getDashboard = async (req, res) => {
       },
       finances: {
         total_collected:  Number(finances?.total_collected  || 0),
-        total_commission: Number(finances?.total_commission || 0),
-        platform_revenue: Number(finances?.total_commission || 0),
+        total_commission: Number(finances?.total_commission || 0) + corrected,
+        platform_revenue: Number(finances?.total_commission || 0) + corrected,
         pending_withdrawals: {
           count:  pendingWithdrawals,
           amount: pendingWithdrawalsAmount || 0
@@ -165,12 +169,13 @@ exports.getUserDetails = async (req, res) => {
       return res.status(404).json({ error: 'Utilisateur non trouvé' });
     }
 
+    const corrections = '(SELECT coalesce(sum(c.adjustment_fcfa),0) FROM campaign_commission_changes c JOIN events x ON x.id=c.event_id WHERE x.organizer_id=$1)';
     const [totals] = await sequelize.query(`
       SELECT
        (SELECT count(*) FROM events WHERE organizer_id=$1) AS total_events,
        coalesce(sum(p.amount_fcfa),0) AS total_collected,
-       coalesce(sum(p.net_to_organizer),0) AS organizer_revenue,
-       coalesce(sum(p.commission_amount),0) AS commissions,
+       coalesce(sum(p.net_to_organizer),0)-${corrections} AS organizer_revenue,
+       coalesce(sum(p.commission_amount),0)+${corrections} AS commissions,
        (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE organizer_id=$1 AND status='done' AND ${withdrawalScope.notPlatform('w')}) AS total_withdrawn,
        (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE organizer_id=$1 AND status IN ('pending','processing') AND ${withdrawalScope.notPlatform('w')}) AS reserved,
        (SELECT balance_fcfa FROM wallet_accounts WHERE user_id=$1) AS card_balance
@@ -340,8 +345,8 @@ exports.getEventDetails = async (req, res) => {
     const supplementSchemaReady=supplementMode==='ready';
     const supplementColumn=supplementSchemaReady?'coalesce(sum(commercial_supplement_amount),0)':'0::bigint';
     const [[finance],candidates,contracts]=await Promise.all([
-      sequelize.query(`SELECT coalesce(sum(net_to_organizer),0) AS organizer_revenue,
-        coalesce(sum(commission_amount),0) AS commissions,
+      sequelize.query(`SELECT coalesce(sum(net_to_organizer),0)-${commissionAdjusted('$1')} AS organizer_revenue,
+        coalesce(sum(commission_amount),0)+${commissionAdjusted('$1')} AS commissions,
         ${supplementColumn} AS commercial_supplements
         FROM payments WHERE event_id=$1 AND status='success'`,options),
       sequelize.query(`SELECT id,name,number,vote_count,is_active,count(*) OVER() AS total FROM candidates

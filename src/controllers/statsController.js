@@ -1,6 +1,7 @@
 const { Event, Candidate, Payment, Vote, User } = require('../models');
 const sequelize = require('../config/database'); // ✅ import direct
 const { Op } = require('sequelize');
+const commissionAdjusted = require('../services/commissionAdjusted');
 
 
 // ==================== ANALYTICS PAR ÉVÉNEMENT ====================
@@ -24,7 +25,8 @@ exports.getEventAnalytics = async (req, res) => {
 
     const totalVotes     = payments.reduce((sum, p) => sum + Number(p.votes_count || 0), 0);
     const totalCollected = payments.reduce((sum, p) => sum + Number(p.amount_fcfa || 0), 0);
-    const totalCommission = payments.reduce((sum, p) => sum + Number(p.commission_amount || 0), 0);
+    const [{corrected}] = await sequelize.query(`SELECT ${commissionAdjusted('$1')} AS corrected`, {bind: [eventId], type: sequelize.QueryTypes.SELECT});
+    const totalCommission = payments.reduce((sum, p) => sum + Number(p.commission_amount || 0), Number(corrected));
     const uniqueVoters   = new Set(payments.map(p => p.voter_phone)).size;
 
     // 2. Répartition par méthode de paiement
@@ -123,7 +125,7 @@ exports.getRevenueReport = async (req, res) => {
         // ✅ alias lowercase 'payments' au lieu de 'Payments'
         [sequelize.fn('COUNT', sequelize.col('payments.id')), 'payments_count'],
         [sequelize.fn('SUM',   sequelize.col('payments.amount_fcfa')), 'total_collected'],
-        [sequelize.fn('SUM',   sequelize.col('payments.commission_amount')), 'total_commission'],
+        [sequelize.literal(`coalesce(sum("payments"."commission_amount"),0)+${commissionAdjusted('"Event"."id"')}`), 'total_commission'],
         [sequelize.fn('SUM',   sequelize.col('payments.votes_count')), 'total_votes']
       ],
       group: ['Event.id'],
