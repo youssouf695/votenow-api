@@ -67,6 +67,14 @@ router.patch('/users/:userId/commission',[
  * @desc    Dashboard principal
  */
 router.get('/dashboard', adminController.getDashboard); // ← Vérifie que la fonction existe
+router.get('/business', async (req,res)=>{
+  res.set('Cache-Control','no-store');
+  try { res.json(await require('../services/adminBusiness').dashboard(req.query,req.user)); }
+  catch (error) {
+    if(!error.status)console.error('[admin.business]',error.original?.code||error.message);
+    res.status(error.status||503).json({error:error.status?error.message:'Vue d’ensemble indisponible.'});
+  }
+});
 router.get('/overview', async (req,res)=>{
   res.set('Cache-Control','no-store');
   try { res.json(await require('../services/adminOverview').overview(req.query)); }
