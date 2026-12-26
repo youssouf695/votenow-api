@@ -6,6 +6,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 
 function load(file,deps){
+ deps={'./withdrawalScope':{isPlatform:async()=>false},...deps};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/services',file),'utf8'),{module,exports:module.exports,
   Object,Number,Math,BigInt,Error,require:name=>Object.hasOwn(deps,name)?deps[name]:require(name)});

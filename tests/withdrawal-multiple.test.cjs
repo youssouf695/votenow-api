@@ -59,6 +59,7 @@ function fixture({ balance = 10000, verified = true } = {}) {
     '../services/campaignFunds': { available: async () => available, ready: async () => true },
     '../templates/transactionalEmail': { emailLanguage: () => 'fr' },
     '../services/kpayAmounts': { integer: Number, normalizePhone: value => value },
+    '../services/withdrawalScope': require('../src/services/withdrawalScope'),
     '../services/securityMonitoring': { record: async () => {} },
   };
   const source = fs.readFileSync(path.join(__dirname, '../src/controllers/withdrawalController.js'), 'utf8');

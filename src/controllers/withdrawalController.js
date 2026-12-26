@@ -6,6 +6,7 @@ const review=require('../services/withdrawalReview');
 const sponsored = require('../services/sponsoredPayout');
 const { postWithdrawal } = require('../services/withdrawalJournal');
 const authorization=require('../services/withdrawalAuthorization');
+const scope=require('../services/withdrawalScope');
 const campaignFunds=require('../services/campaignFunds');
 const {emailLanguage}=require('../templates/transactionalEmail');
 
@@ -119,7 +120,7 @@ exports.getMyWithdrawals = async (req, res) => {
     const { page = 1, limit = 20, status } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
-    const where = { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] };
+    const where = { organizer_id: req.user.id, [Op.and]:[scope.ownedByOrganizer()] };
     if (status) where.status = status;
 
     const withdrawals = await Withdrawal.findAndCountAll({
@@ -137,7 +138,7 @@ exports.getMyWithdrawals = async (req, res) => {
 
     // ✅ COUNT corrigé
     const stats = await Withdrawal.findAll({
-      where: { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''") ]},
+      where: { organizer_id: req.user.id, [Op.and]:[scope.ownedByOrganizer() ]},
       attributes: [
         'status',
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'],
@@ -182,7 +183,7 @@ exports.getWithdrawalDetails = async (req, res) => {
     const { id } = req.params;
 
     const withdrawal = await Withdrawal.findOne({
-      where: { id, organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] },
+      where: { id, organizer_id: req.user.id, [Op.and]:[scope.ownedByOrganizer()] },
       include: [{
         model: Event,
         as: 'event',            // ✅ alias obligatoire
@@ -209,7 +210,7 @@ exports.getWithdrawalDetails = async (req, res) => {
 exports.cancelWithdrawal = async (req, res) => {
   try {
     const result = await sequelize.transaction(async transaction => {
-      const where = { id: req.params.id, organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] };
+      const where = { id: req.params.id, organizer_id: req.user.id, [Op.and]:[scope.ownedByOrganizer()] };
       const snapshot = await Withdrawal.findOne({ where, transaction });
       let operation;
       if (snapshot?.status === 'processing' && !['recipient_pays_v2', sponsored.POLICY].includes(snapshot.fee_policy)) {
@@ -241,7 +242,7 @@ exports.cancelWithdrawal = async (req, res) => {
 exports.getWithdrawalStats = async (req, res) => {
   try {
     const stats = await Withdrawal.findAll({
-      where: { organizer_id: req.user.id, [Op.and]:[sequelize.literal("coalesce(to_jsonb(\"Withdrawal\")->>'partner_id','') = ''")] },
+      where: { organizer_id: req.user.id, [Op.and]:[scope.ownedByOrganizer()] },
       attributes: [
         [sequelize.fn('DATE_TRUNC', 'month', sequelize.col('requested_at')), 'month'],
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'], // ✅ COUNT corrigé

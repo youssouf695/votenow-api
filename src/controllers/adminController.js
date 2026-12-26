@@ -4,6 +4,7 @@ const sequelize = require('../config/database'); // ✅ import direct
 const { Op } = require('sequelize');
 const { validationResult } = require('express-validator');
 const review = require('../services/withdrawalReview');
+const withdrawalScope = require('../services/withdrawalScope');
 const { changeLocked: changeCommissionLocked } = require('../services/campaignCommission');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 
@@ -34,8 +35,8 @@ exports.getDashboard = async (req, res) => {
     });
 
     const [pendingWithdrawals, pendingWithdrawalsAmount, totalVotes] = await Promise.all([
-      Withdrawal.count({ where: { status: 'pending' } }),
-      Withdrawal.sum('amount_fcfa', { where: { status: 'pending' } }),
+      Withdrawal.count({ where: { status: 'pending', [Op.and]: [withdrawalScope.excludePlatform()] } }),
+      Withdrawal.sum('amount_fcfa', { where: { status: 'pending', [Op.and]: [withdrawalScope.excludePlatform()] } }),
       Vote.sum('quantity')
     ]);
 
@@ -163,8 +164,8 @@ exports.getUserDetails = async (req, res) => {
        coalesce(sum(p.amount_fcfa),0) AS total_collected,
        coalesce(sum(p.net_to_organizer),0) AS organizer_revenue,
        coalesce(sum(p.commission_amount),0) AS commissions,
-       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE organizer_id=$1 AND status='done') AS total_withdrawn,
-       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE organizer_id=$1 AND status IN ('pending','processing')) AS reserved,
+       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE organizer_id=$1 AND status='done' AND ${withdrawalScope.notPlatform('w')}) AS total_withdrawn,
+       (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE organizer_id=$1 AND status IN ('pending','processing') AND ${withdrawalScope.notPlatform('w')}) AS reserved,
        (SELECT balance_fcfa FROM wallet_accounts WHERE user_id=$1) AS card_balance
       FROM payments p JOIN events e ON e.id=p.event_id WHERE e.organizer_id=$1 AND p.status='success'
     `,{bind:[userId],type:sequelize.QueryTypes.SELECT});
@@ -186,44 +187,7 @@ exports.getUserDetails = async (req, res) => {
 
 exports.updateUser = async (req, res) => {
   try {
-    const { userId } = req.params;
-    const { role, is_verified, balance_fcfa, full_name, email, phone } = req.body;
-
-    const user = await User.findByPk(userId);
-    if (!user) {
-      return res.status(404).json({ error: 'Utilisateur non trouvé' });
-    }
-
-    const updates = {};
-    if (role          !== undefined) updates.role          = role;
-    if (is_verified   !== undefined) updates.is_verified   = is_verified;
-    if (balance_fcfa  !== undefined) updates.balance_fcfa  = balance_fcfa;
-    if (full_name     !== undefined) updates.full_name     = full_name;
-    if (email         !== undefined) updates.email         = email;
-    if (phone         !== undefined) updates.phone         = phone;
-
-    await user.update(updates);
-
-    res.json({
-      message: 'Utilisateur mis à jour avec succès',
-      user: {
-        id:          user.id,
-        email:       user.email,
-        full_name:   user.full_name,
-        role:        user.role,
-        is_verified: user.is_verified,
-        balance:     user.balance_fcfa
-      }
-    });
-
-  } catch (error) {
-    console.error('Erreur updateUser:', error.message);
-    res.status(500).json({ error: error.message });
-  }
-};
-
-exports.updateUser = async (req, res) => {
-  try {
+    if (!validationResult(req).isEmpty()) return res.status(400).json({ error: 'Informations invalides.' });
     const { userId } = req.params;
     const { role, is_verified, balance_fcfa, full_name, email, phone, password } = req.body;
 
@@ -232,10 +196,15 @@ exports.updateUser = async (req, res) => {
       return res.status(404).json({ error: 'Utilisateur non trouvé' });
     }
 
+    // Un solde ne change que par un paiement, un retrait ou une correction tracée.
+    if (balance_fcfa !== undefined) return res.status(400).json({ error: 'Le solde ne se modifie pas directement.' });
+    // Le compte d'un autre administrateur ne se reprend pas : ses accès passent par « mot de passe oublié ».
+    if (user.role === 'admin' && user.id !== req.user.id && [role, email, password].some(value => value !== undefined))
+      return res.status(403).json({ error: 'Les accès d’un autre administrateur ne peuvent pas être modifiés ici.' });
+
     const updates = {};
     if (role !== undefined) updates.role = role;
     if (is_verified !== undefined) updates.is_verified = is_verified;
-    if (balance_fcfa !== undefined) updates.balance_fcfa = balance_fcfa;
     if (full_name !== undefined) updates.full_name = full_name;
     if (email !== undefined) updates.email = email;
     if (phone !== undefined) updates.phone = phone;
@@ -243,8 +212,10 @@ exports.updateUser = async (req, res) => {
     // Si un nouveau mot de passe est fourni, le hasher
     if (password !== undefined && password.trim() !== '') {
       const bcrypt = require('bcryptjs');
-      updates.password_hash = await bcrypt.hash(password, 10);
+      updates.password_hash = await bcrypt.hash(password, 12);
     }
+    // Les sessions déjà ouvertes tombent dès que l'adresse ou le mot de passe change.
+    if (updates.password_hash || (updates.email && updates.email !== user.email)) updates.auth_version = (user.auth_version || 0) + 1;
 
     await user.update(updates);
 
@@ -279,6 +250,10 @@ exports.deleteUser = async (req, res) => {
     if (!user) {
       await t.rollback();
       return res.status(404).json({ error: 'Utilisateur non trouvé' });
+    }
+    if (user.role === 'admin') {
+      await t.rollback();
+      return res.status(403).json({ error: 'Le compte d’un administrateur ne peut pas être supprimé ici.' });
     }
 
     await user.destroy({ transaction: t });
@@ -423,7 +398,7 @@ exports.getWithdrawals = async (req, res) => {
     const { page = 1, limit = 20, status, search, provider_code, decision_only } = req.query;
     const offset = (page - 1) * parseInt(limit);
 
-    const where = {},conditions=[];
+    const where = {},conditions=[withdrawalScope.excludePlatform()];
     if (status) where.status = status;
     if(decision_only==='true'){
       delete where.status;
@@ -474,6 +449,7 @@ exports.getWithdrawals = async (req, res) => {
         [sequelize.fn('COUNT', sequelize.col('Withdrawal.id')), 'count'],
         [sequelize.fn('SUM',   sequelize.col('amount_fcfa')),   'total']
       ],
+      where: withdrawalScope.excludePlatform(),
       group: ['status'],
       raw: true
     }), withdrawalIds.length ? KpayOperation.findAll({

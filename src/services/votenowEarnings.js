@@ -1,4 +1,5 @@
 const db=require('../config/database');
+const {notPlatform}=require('./withdrawalScope');
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const number=row=>Object.fromEntries(Object.entries(row).map(([key,value])=>[key,value===null?null:Number(value)]));
 
@@ -25,7 +26,7 @@ function result(share,partners){
 async function owed(transaction){
   const [row]=await read(`SELECT
     (SELECT coalesce(sum(balance_fcfa),0) FROM users WHERE balance_fcfa>0) AS organizers,
-    (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE status IN ('pending','processing')) AS withdrawals,
+    (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE status IN ('pending','processing') AND ${notPlatform('w')}) AS withdrawals,
     (SELECT coalesce(sum(CASE kind WHEN 'accrual' THEN amount_fcfa WHEN 'release' THEN amount_fcfa WHEN 'reserve' THEN -amount_fcfa ELSE 0 END),0)
       FROM partner_commission_entries) AS partners,
     (SELECT coalesce(sum(balance_fcfa),0) FROM wallet_accounts) AS cards`,[],transaction);

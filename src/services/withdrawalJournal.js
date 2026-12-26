@@ -1,6 +1,7 @@
 const {randomUUID} = require('node:crypto');
 const sponsored = require('./sponsoredPayout');
 const db = require('../config/database');
+const {isPlatform} = require('./withdrawalScope');
 const {FinancialJournalEntry, FinancialJournalLine} = require('../models/FinancialJournal');
 
 async function accountId(organizerId, kind, transaction) {
@@ -35,6 +36,11 @@ async function postWithdrawal(withdrawal, kind, source, transaction, operationId
       amount_fcfa:amount,operation_id:operationId,provider_code:kind==='settle'&&source!=='admin_manual_settlement'?withdrawal.pricing_snapshot?.provider_selection?.provider_code:null,
       provider_account_id:kind==='settle'&&source!=='admin_manual_settlement'?withdrawal.pricing_snapshot?.provider_selection?.account_id:null},{transaction});
     if(withdrawal.fee_policy===sponsored.POLICY)await sponsored.postFee(withdrawal,feeKindOverride||kind,transaction,operationId);
+    return null;
+  }
+  if (await isPlatform(id,transaction)) {
+    await require('./platformEarnings').postEntry(withdrawal,kind,transaction,operationId);
+    await sponsored.postFee(withdrawal,feeKindOverride||kind,transaction,operationId);
     return null;
   }
   const isReservation = kind === 'reserve';

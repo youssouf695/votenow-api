@@ -38,6 +38,7 @@ async function verifiedPayoutBeneficiary(withdrawal, transaction) {
         beneficiary.full_name !== withdrawal.destination_name) {
         throw failure('Le bénéficiaire du retrait doit être validé et correspondre aux coordonnées enregistrées.', 409);
     }
+    if (await require('./withdrawalScope').isPlatform(withdrawal.id, transaction)) await require('./platformEarnings').assertRecipient(withdrawal, transaction);
     return beneficiary;
 }
 
@@ -88,7 +89,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
     const endings = {completed: 'COMPLETED', failed: 'FAILED', cancelled: 'CANCELLED'};
     const expected = endings[event.event?.split('.')[1]];
     if (!expected || event.status !== expected || !event.externalId || !event.paymentId) throw failure('Notification KPay invalide');
-    let recordFailure=false;
+    let recordFailure=false,finishedWithdrawal=null;
     const applied = await sequelize.transaction(async transaction => {
         const operation = await KpayOperation.findOne({
             where: {external_id: event.externalId},
@@ -275,6 +276,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
                     }
                 }
                 await postWithdrawal(withdrawal, 'settle', 'provider_success', transaction, operation.id);
+                finishedWithdrawal = withdrawal.id;
                 await withdrawal.update({
                     status: 'done',
                     completed_at: new Date(),
@@ -283,6 +285,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
             } else {
                 // Le montant réservé est restitué une seule fois après échec confirmé.
                 await postWithdrawal(withdrawal, 'release', 'provider_failure', transaction, operation.id);
+                finishedWithdrawal = withdrawal.id;
                 await withdrawal.update({
                     status: 'rejected',
                     completed_at: new Date(),
@@ -301,6 +304,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
     if(recordFailure&&applied.kind==='DEPOSIT'&&expected==='FAILED'){
         Payment.findByPk(applied.domain_id,{attributes:['wallet_user_id','ip_address']}).then(payment=>require('./securityMonitoring').record('payment_failure',{userId:payment?.wallet_user_id||null,operationId:applied.id,ip:payment?.ip_address,route:'payments/mobile'})).catch(()=>{});
     }
+    if(finishedWithdrawal)Promise.resolve().then(()=>require('./platformEarnings').notifyOutcome(finishedWithdrawal)).catch(()=>{});
     return applied;
 }
 

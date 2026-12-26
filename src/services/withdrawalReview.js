@@ -1,4 +1,5 @@
 const db=require('../config/database');
+const {organizerSql,notPlatform}=require('./withdrawalScope');
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
 const one=async (...args)=>(await read(...args))[0];
 const fail=(message,status)=>Object.assign(new Error(message),{status});
@@ -8,7 +9,7 @@ const mode=(settings,amount)=>!settings.automatic||(settings.threshold_fcfa!==nu
 async function cumulative(settings,amount,organizerId,transaction){
  if(mode(settings,amount)==='manual'||!settings.cumulative_enabled||settings.cumulative_threshold_fcfa===null)return {mode:mode(settings,amount),routing:null};
  const row=await one(`SELECT coalesce(sum(w.amount_fcfa),0)::bigint AS total FROM withdrawals w
-  WHERE w.organizer_id=$1 AND coalesce(to_jsonb(w)->>'partner_id','')=''
+  WHERE w.organizer_id=$1 AND ${organizerSql('w')}
    AND w.requested_at>=clock_timestamp()-($2::integer * interval '1 minute')`,
   [organizerId,settings.cumulative_window_minutes],transaction);
  const before=BigInt(row?.total||0),after=before+BigInt(amount),limit=BigInt(settings.cumulative_threshold_fcfa);
@@ -47,7 +48,8 @@ const record=(id,actor,action,reason,transaction)=>read(`INSERT INTO withdrawal_
  VALUES($1,$2,$3,$4)`,[id,actor,action,reason||null],transaction);
 const enqueue=(id,transaction)=>read(`INSERT INTO withdrawal_review_notifications(withdrawal_id,recipient_id)
  SELECT $1,u.id FROM users u LEFT JOIN user_restrictions r ON r.user_id=u.id
- WHERE u.role='admin' AND NOT coalesce(r.suspended,false) ON CONFLICT DO NOTHING`,[id],transaction);
+ WHERE u.role='admin' AND NOT coalesce(r.suspended,false)
+  AND EXISTS(SELECT 1 FROM withdrawals w WHERE w.id=$1 AND ${notPlatform('w')}) ON CONFLICT DO NOTHING`,[id],transaction);
 async function decisions(ids,admin=false){
  if(!ids.length)return new Map();
  const rows=await read(`SELECT d.withdrawal_id,d.decision,d.reason,d.decided_at,

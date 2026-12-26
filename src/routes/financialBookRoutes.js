@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const db = require('../config/database');
+const {notPlatform} = require('../services/withdrawalScope');
 
 const read = (sql, bind, transaction) => db.query(sql, {bind,transaction,type:db.QueryTypes.SELECT});
 const run = handler => async (req,res) => {
@@ -48,7 +49,7 @@ router.get('/',run(async ({query}) => {
     const [positions] = await read(`
       SELECT
         (SELECT coalesce(sum(balance_fcfa),0) FROM users WHERE role='organizer') AS organizer_available,
-        (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals WHERE status IN ('pending','processing')) AS organizer_reserved,
+        (SELECT coalesce(sum(amount_fcfa),0) FROM withdrawals w WHERE status IN ('pending','processing') AND ${notPlatform('w')}) AS organizer_reserved,
         (SELECT coalesce(sum(balance_fcfa),0) FROM wallet_accounts) AS card_outstanding,
         (SELECT coalesce(sum((line->>'amount')::numeric),0) FROM financial_book b
          CROSS JOIN LATERAL jsonb_array_elements(b.lines) AS line

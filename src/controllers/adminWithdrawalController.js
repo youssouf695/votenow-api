@@ -5,6 +5,7 @@ const authCode=require('../services/withdrawalAuthorization');
 const sponsored=require('../services/sponsoredPayout');
 const {postWithdrawal}=require('../services/withdrawalJournal');
 const review=require('../services/withdrawalReview');
+const {isPlatform}=require('../services/withdrawalScope');
 const campaignFunds=require('../services/campaignFunds');
 const {emailLanguage}=require('../templates/transactionalEmail');
 const read=(sql,bind=[],transaction)=>db.query(sql,{bind,transaction,type:db.QueryTypes.SELECT,logging:false});
@@ -90,7 +91,7 @@ exports.proposeManualSettlement=async(req,res)=>{try{
  await allowed(req.user.id,null,'can_manual_settle');
  const amount=Number(req.body.amount_fcfa),method=req.body.method,reference=String(req.body.external_reference||'').trim(),evidence=String(req.body.evidence_ref||'').trim(),reason=String(req.body.reason||'').trim();
  if(!Number.isSafeInteger(amount)||!['cash','bank_transfer','external_mobile_money'].includes(method)||reference.length<4||evidence.length<4||reason.length<10||reason.length>500)throw fail('Montant réglé, mode, référence, justificatif et motif sont requis.');
- const withdrawal=await Withdrawal.findByPk(req.params.withdrawalId);if(!withdrawal||!['pending','processing'].includes(withdrawal.status))throw fail('Retrait non réglable dans son état actuel.',409);
+ const withdrawal=await Withdrawal.findByPk(req.params.withdrawalId);if(!withdrawal||await isPlatform(withdrawal.id)||!['pending','processing'].includes(withdrawal.status))throw fail('Retrait non réglable dans son état actuel.',409);
  if(amount!==withdrawal.net_fcfa)throw fail('Le montant réglé doit correspondre exactement au net dû. Les écarts doivent être rapprochés avant clôture.',409,'MANUAL_SETTLEMENT_AMOUNT_MISMATCH');
  const result=await db.transaction(async transaction=>{
   const op=await require('../models').KpayOperation.findOne({where:{kind:'PAYOUT',domain_id:withdrawal.id},transaction,lock:transaction.LOCK.UPDATE});

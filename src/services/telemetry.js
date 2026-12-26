@@ -1,4 +1,5 @@
 const crypto=require('node:crypto'),db=require('../config/database'),{QueryTypes}=require('sequelize');
+const {notPlatform}=require('./withdrawalScope');
 const allowed=new Set(['page_view','page_end','click','candidate_view','vote_start','payment_start','payment_success','payment_failed','client_error','heartbeat']);
 let queue=[],pending=null,dropped=0,lastCleanup=Date.now();
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value);
@@ -35,7 +36,7 @@ async function report(query){await flush();const params=range(query),run=(sql,mo
  run(`SELECT extract(isodow FROM created_at AT TIME ZONE 'Africa/Douala')::int AS "day",extract(hour FROM created_at AT TIME ZONE 'Africa/Douala')::int AS "hour",count(*)::int value FROM analytics_events WHERE kind='page_view' AND ${dates} GROUP BY 1,2`),
  run(`SELECT status::text label,count(*)::int value FROM payments WHERE ${dates} GROUP BY 1`),
  run(`SELECT COALESCE(method::text,'Unknown') label,sum(amount_fcfa)::bigint value FROM payments WHERE ${paid} GROUP BY 1`),
- run(`SELECT status::text label,sum(amount_fcfa)::bigint value FROM withdrawals WHERE ${dates} GROUP BY 1`),
+ run(`SELECT status::text label,sum(amount_fcfa)::bigint value FROM withdrawals w WHERE ${dates} AND ${notPlatform('w')} GROUP BY 1`),
  run(`SELECT status::text label,count(*)::int value FROM events GROUP BY 1`),
  run(`SELECT role::text label,count(*)::int value FROM users GROUP BY 1`),
  run(`SELECT e.title label,sum(p.amount_fcfa)::bigint value FROM payments p JOIN events e ON e.id=p.event_id WHERE p.status='success' AND p.created_at>=(CAST(:from AS date)::timestamp AT TIME ZONE 'Africa/Douala') AND p.created_at<((CAST(:to AS date)+1)::timestamp AT TIME ZONE 'Africa/Douala') GROUP BY e.id,e.title ORDER BY 2 DESC LIMIT 10`),
@@ -48,7 +49,7 @@ async function report(query){await flush();const params=range(query),run=(sql,mo
  run(`SELECT (created_at AT TIME ZONE 'Africa/Douala')::date::text label,round(avg(duration_ms)/1000)::int value FROM analytics_events WHERE kind='page_end' AND ${dates} GROUP BY 1 ORDER BY 1`),
  run(`SELECT COALESCE(status::text,'Unknown') label,count(*)::int value FROM analytics_events WHERE kind='server_request' AND ${dates} GROUP BY 1 ORDER BY 1`),
  run(`SELECT kind label,sum(provider_fee) value FROM kpay_operations WHERE status='COMPLETED' AND provider_fee IS NOT NULL AND ${dates} GROUP BY 1`),
- run(`SELECT 'reconciliation' label,count(*)::int value FROM kpay_operations WHERE status='RECONCILIATION' UNION ALL SELECT 'withdrawals_pending',count(*)::int FROM withdrawals WHERE status='pending' UNION ALL SELECT 'wallet_balance_mismatch',count(*)::int FROM wallet_accounts w LEFT JOIN (SELECT wallet_id,sum(amount_delta) balance FROM wallet_entries GROUP BY wallet_id) e ON e.wallet_id=w.id WHERE w.balance_fcfa<>COALESCE(e.balance,0)`),
+ run(`SELECT 'reconciliation' label,count(*)::int value FROM kpay_operations WHERE status='RECONCILIATION' UNION ALL SELECT 'withdrawals_pending',count(*)::int FROM withdrawals w WHERE status='pending' AND ${notPlatform('w')} UNION ALL SELECT 'wallet_balance_mismatch',count(*)::int FROM wallet_accounts w LEFT JOIN (SELECT wallet_id,sum(amount_delta) balance FROM wallet_entries GROUP BY wallet_id) e ON e.wallet_id=w.id WHERE w.balance_fcfa<>COALESCE(e.balance,0)`),
  run(`SELECT COALESCE(sum(amount_fcfa),0)::bigint gross,COALESCE(sum(votes_count),0)::bigint votes,COALESCE(sum(commission_amount),0)::bigint commission FROM payments WHERE status='success' AND created_at>=(CAST(:previousFrom AS date)::timestamp AT TIME ZONE 'Africa/Douala') AND created_at<((CAST(:previousTo AS date)+1)::timestamp AT TIME ZONE 'Africa/Douala')`,{previousFrom,previousTo}),
  run(`SELECT count(DISTINCT visitor_key)::int visitors,count(*)::int views FROM analytics_events WHERE kind='page_view' AND created_at>=(CAST(:previousFrom AS date)::timestamp AT TIME ZONE 'Africa/Douala') AND created_at<((CAST(:previousTo AS date)+1)::timestamp AT TIME ZONE 'Africa/Douala')`,{previousFrom,previousTo})
 

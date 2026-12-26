@@ -2,6 +2,7 @@ const {Withdrawal,User,KpayOperation}=require('../models');
 const sequelize=require('../config/database');
 const {postWithdrawal}=require('./withdrawalJournal');
 const review=require('./withdrawalReview');
+const {isPlatform}=require('./withdrawalScope');
 const {payoutQuote,dispatch,hash,failure}=require('./kpayOperations');
 const {normalizePhone}=require('./kpayAmounts');
 const {getConfig}=require('../config/kpay');
@@ -10,11 +11,15 @@ async function view(row){
  const history=await review.decisions([row.id],true);
  return {...row.toJSON(),review_decision:history.get(row.id)||null};
 }
-async function processWithdrawal(withdrawalId,action,actor,rejection_reason){
+// platformActor : seul le service des gains de VoteNow peut agir sur ses propres retraits.
+async function processWithdrawal(withdrawalId,action,actor,rejection_reason,{platformActor=false}={}){
  if(!actor&&action!=='approve')throw failure('Action administrative requise.',403);
     if (!['approve', 'reject'].includes(action)) throw failure('Action invalide');
     const snapshot = await Withdrawal.findByPk(withdrawalId);
     if (!snapshot) throw failure('Demande introuvable', 404);
+    const platform=await isPlatform(snapshot.id);
+    if (platform ? Boolean(actor)&&!platformActor : platformActor) throw failure('Demande introuvable', 404);
+    if (platform&&action==='approve') await require('./platformEarnings').assertCovered();
     if (!actor && snapshot.processing_mode!=='automatic') throw failure('Validation administrative requise.',409);
     if(action==='approve'&&snapshot.initiated_by&&snapshot.initiated_by===actor?.id)
       throw Object.assign(failure('Un autre administrateur doit approuver le retrait initié par vous.',403),{code:'WITHDRAWAL_SECOND_REVIEW_REQUIRED'});

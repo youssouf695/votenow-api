@@ -1,5 +1,6 @@
 const crypto=require('node:crypto'),db=require('../config/database');
 const {QueryTypes}=require('sequelize');
+const {notPlatform}=require('./withdrawalScope');
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value);
 const select=(sql,replacements={},transaction)=>db.query(sql,{replacements,type:QueryTypes.SELECT,transaction});
@@ -7,7 +8,7 @@ const base=`WITH records AS (
  SELECT 'vote'::text AS type,p.id,p.status::text,p.amount_fcfa AS amount,NULL::integer AS fee,p.net_to_organizer AS net,p.commission_amount AS commission,p.votes_count AS expected_votes,p.event_id,p.candidate_id,p.wallet_user_id AS user_id,p.method::text,p.voter_phone AS phone,p.voter_name AS name,p.provider_ref AS local_reference,p.created_at,p.updated_at
  FROM payments p
  UNION ALL SELECT 'topup',t.id,t.status,t.gross_fcfa,t.gross_fcfa-t.amount_fcfa,t.amount_fcfa,0,0,NULL::uuid,NULL::uuid,w.user_id,CASE t.provider WHEN 'ORANGE_CMR' THEN 'orange_money' WHEN 'MTN_MOMO_CMR' THEN 'mtn_momo' ELSE t.provider END,t.phone,NULL::text,NULL::text,t.created_at,t.updated_at FROM wallet_topups t JOIN wallet_accounts w ON w.id=t.wallet_id
- UNION ALL SELECT 'withdrawal',w.id,w.status::text,w.amount_fcfa,w.fee_fcfa,w.net_fcfa,0,0,w.event_id,NULL::uuid,w.organizer_id,w.method::text,w.destination_phone,w.destination_name,w.transaction_ref,w.created_at,w.updated_at FROM withdrawals w
+ UNION ALL SELECT 'withdrawal',w.id,w.status::text,w.amount_fcfa,w.fee_fcfa,w.net_fcfa,0,0,w.event_id,NULL::uuid,w.organizer_id,w.method::text,w.destination_phone,w.destination_name,w.transaction_ref,w.created_at,w.updated_at FROM withdrawals w WHERE ${notPlatform('w')}
 ), enriched AS (
  SELECT r.*,e.title AS campaign,e.organizer_id,c.name AS candidate,u.full_name AS account_name,
  CASE WHEN o.id IS NOT NULL THEN coalesce(o.pricing_snapshot#>>'{provider_selection,provider_code}','kpay') END AS provider_code,

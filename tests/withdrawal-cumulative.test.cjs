@@ -26,6 +26,7 @@ function fixture(){
   const source = fs.readFileSync(path.join(__dirname, '../src/services/withdrawalReview.js'), 'utf8');
   vm.runInNewContext(source, { module, exports: module.exports, require: name => {
     if (name === '../config/database') return db;
+    if (name === './withdrawalScope') return require('../src/services/withdrawalScope');
     throw new Error(`Unexpected dependency: ${name}`);
   } });
   return { review: module.exports, transaction: {}, audit, getSql: () => cumulativeSql, getPolicy: () => policy };

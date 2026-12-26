@@ -1,4 +1,5 @@
 const db=require('../config/database'),{QueryTypes,Transaction}=require('sequelize');
+const {notPlatform}=require('./withdrawalScope');
 async function audit(){return db.transaction({isolationLevel:Transaction.ISOLATION_LEVELS.REPEATABLE_READ},async transaction=>{
  await db.query("SET TRANSACTION READ ONLY; SET LOCAL statement_timeout='30s'",{transaction});
  const query=(sql,replacements={})=>db.query(sql,{type:QueryTypes.SELECT,transaction,replacements});
@@ -19,7 +20,7 @@ async function audit(){return db.transaction({isolationLevel:Transaction.ISOLATI
  coalesce(sum(p.net_to_organizer) FILTER(WHERE o.environment='production' AND o.status='COMPLETED'),0) AS production_recorded_net,
  coalesce(sum(p.net_to_organizer) FILTER(WHERE p.method IS DISTINCT FROM 'votenow_card' AND (o.id IS NULL OR o.environment NOT IN('sandbox','production') OR o.status<>'COMPLETED')),0) AS unknown_net
  FROM payments p JOIN events e ON e.id=p.event_id LEFT JOIN kpay_operations o ON o.domain_id=p.id AND o.kind='DEPOSIT' WHERE p.status='success' GROUP BY e.organizer_id),
- outgoing AS(SELECT organizer_id,coalesce(sum(amount_fcfa) FILTER(WHERE status IN('pending','processing','done')),0) AS reserved_or_paid FROM withdrawals GROUP BY organizer_id)
+ outgoing AS(SELECT organizer_id,coalesce(sum(amount_fcfa) FILTER(WHERE status IN('pending','processing','done')),0) AS reserved_or_paid FROM withdrawals w WHERE ${notPlatform('w')} GROUP BY organizer_id)
  SELECT u.id AS user_id,u.role,u.balance_fcfa,coalesce(i.net_total,0)::text AS recorded_net_total_fcfa,coalesce(o.reserved_or_paid,0)::text AS reserved_or_paid_fcfa,(coalesce(i.net_total,0)-coalesce(o.reserved_or_paid,0))::text AS theoretical_balance_fcfa,(u.balance_fcfa-coalesce(i.net_total,0)+coalesce(o.reserved_or_paid,0))::text AS difference_fcfa,coalesce(i.sandbox_net,0)::text AS sandbox_net_fcfa,coalesce(i.wallet_net,0)::text AS wallet_net_origin_to_review_fcfa,coalesce(i.production_recorded_net,0)::text AS production_recorded_net_fcfa,coalesce(i.unknown_net,0)::text AS untraced_net_fcfa FROM users u LEFT JOIN income i ON i.organizer_id=u.id LEFT JOIN outgoing o ON o.organizer_id=u.id WHERE u.role IN('organizer','admin') OR u.balance_fcfa<>0 ORDER BY u.id`);
  const campaigns=await query(`WITH actual AS(SELECT event_id,coalesce(sum(quantity),0) AS votes FROM votes GROUP BY event_id) SELECT e.id AS event_id,e.status,e.total_votes,coalesce(a.votes,0)::text AS stored_vote_quantity,(e.total_votes-coalesce(a.votes,0))::text AS difference FROM events e LEFT JOIN actual a ON a.event_id=e.id ORDER BY e.id`);
  const candidateDifferences=await query(`WITH actual AS(SELECT candidate_id,coalesce(sum(quantity),0) AS votes FROM votes GROUP BY candidate_id) SELECT c.id AS candidate_id,c.event_id,c.vote_count,coalesce(a.votes,0)::text AS stored_vote_quantity FROM candidates c LEFT JOIN actual a ON a.candidate_id=c.id WHERE c.vote_count<>coalesce(a.votes,0) ORDER BY c.id`);

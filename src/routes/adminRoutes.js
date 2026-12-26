@@ -46,6 +46,7 @@ router.get('/security/:alertId/events', [param('alertId').isLength({min:26,max:2
 router.post('/security/:alertId/decision',[param('alertId').isLength({min:26,max:26}),body('action').isIn(['dismiss','confirm','suspend','reactivate']),body('reason').isString().isLength({min:10,max:500})],securityAction(req=>securityMonitoring.decide(req.user,req.params.alertId,req.body||{})));
 router.post('/users/:userId/wallet-card',require('./walletCardRoutes').admin);
 router.use('/cards', require('./cardAdminRoutes'));
+router.use('/platform-earnings', require('./platformEarningsRoutes'));
 router.use('/finance/book', require('./financialBookRoutes'));
 router.use('/finance/payment-providers', require('./paymentProviderAdminRoutes'));
 router.use('/transactions', require('./transactionRoutes'));
@@ -122,7 +123,8 @@ router.put('/users/:userId', [
   body('balance_fcfa').optional().isInt({ min: 0 }),
   body('full_name').optional().isString(),
   body('email').optional().isEmail(),
-  body('phone').optional().isString()
+  body('phone').optional().isString(),
+  body('password').optional().isString().isLength({ min: 8, max: 72 })
 ], adminController.updateUser);
 
 /**
