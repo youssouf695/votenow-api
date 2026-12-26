@@ -336,16 +336,26 @@ function suspendedPayout() {
     return Object.assign(failure('Organisateur suspendu. Les fonds restent réservés.', 403), {code: 'PAYOUT_ORGANIZER_SUSPENDED'});
 }
 
+// Relu sous le verrou de l'organisateur, que prend aussi le lancement d'un remboursement de votants.
+async function payoutBlocked(organizerId, withdrawalId, transaction) {
+    if (await organizerSuspended(organizerId, transaction)) return suspendedPayout();
+    const [indebted] = await sequelize.query(`SELECT 1 FROM withdrawals w WHERE w.id=:id AND ${require('./withdrawalScope').organizerSql('w')}
+      AND EXISTS(SELECT 1 FROM organizer_debts d WHERE d.organizer_id=w.organizer_id AND d.kind IN ('refund','refund_fee') AND d.paid_fcfa<d.amount_fcfa)`,
+      {replacements: {id: withdrawalId}, transaction, type: sequelize.QueryTypes.SELECT, logging: false});
+    return indebted ? Object.assign(failure('Les gains de cet organisateur règlent d’abord un remboursement de votants.', 409), {code: 'ORGANIZER_DEBT'}) : null;
+}
+
 async function initiatePayout(operation, organizerId) {
     const attempt = await sequelize.transaction(async transaction => {
-        if (await organizerSuspended(organizerId, transaction)) return null;
-        // Keep suspension serialized until the outbound request has resolved.
+        const blocked = await payoutBlocked(organizerId, operation.domain_id, transaction);
+        if (blocked) return {blocked};
+        // Keep suspension and debts serialized until the outbound request has resolved.
         return {result: await startProviderRequest(operation, transaction)};
     });
-    if (attempt) return attempt.result;
+    if (!attempt.blocked) return attempt.result;
 
     await restoreUnsent(operation.id);
-    throw suspendedPayout();
+    throw attempt.blocked;
 }
 
 async function restoreUnsent(operationId) {
@@ -437,14 +447,10 @@ async function dispatch(operationId,excludedCapability=null) {
             const manualPending=await sequelize.query("SELECT 1 FROM withdrawal_manual_settlements WHERE withdrawal_id=:id AND status='pending' LIMIT 1",
               {replacements:{id:withdrawal.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
             if(manualPending.length)throw Object.assign(failure('Un règlement manuel attend une validation indépendante.',409),{code:'MANUAL_SETTLEMENT_PENDING'});
-            // Des votants attendent leur argent : il passe avant ce retrait.
-            const [indebted]=await sequelize.query(`SELECT 1 FROM withdrawals w WHERE w.id=:id AND ${require('./withdrawalScope').organizerSql('w')}
-              AND EXISTS(SELECT 1 FROM organizer_debts d WHERE d.organizer_id=w.organizer_id AND d.kind IN ('refund','refund_fee') AND d.paid_fcfa<d.amount_fcfa)`,
-              {replacements:{id:withdrawal.id},transaction,type:sequelize.QueryTypes.SELECT,logging:false});
-            if(indebted)throw Object.assign(failure('Les gains de cet organisateur règlent d’abord un remboursement de votants.',409),{code:'ORGANIZER_DEBT'});
             await withdrawal.update({technical_block_code:null},{transaction});
             organizerId = withdrawal.organizer_id;
-            if (await organizerSuspended(organizerId, transaction)) throw suspendedPayout();
+            const blocked = await payoutBlocked(organizerId, withdrawal.id, transaction);
+            if (blocked) throw blocked;
             const provider = row.pricing_snapshot?.network || {mtn_momo: 'MTN_MOMO_CMR', orange_money: 'ORANGE_CMR'}[withdrawal.method];
             if (withdrawal.fee_policy === sponsored.POLICY) {
                 await verifiedPayoutBeneficiary(withdrawal, transaction);
@@ -504,7 +510,10 @@ async function dispatch(operationId,excludedCapability=null) {
                 ? await sequelize.transaction(transaction => startProviderRequest(operation,transaction))
                 : await startProviderRequest(operation);
     } catch (error) {
-        if (error.code === 'PAYOUT_ORGANIZER_SUSPENDED') throw error;
+        if (['PAYOUT_ORGANIZER_SUSPENDED','ORGANIZER_DEBT'].includes(error.code)) {
+            if (error.code === 'ORGANIZER_DEBT') await markUnsentBlock(error).catch(()=>{});
+            throw error;
+        }
         const selection=operation.pricing_snapshot?.provider_selection;
         if ((!error.definitive||[401,403,429].includes(error.providerHttpStatus))&&error.code!=='NO_PAYMENT_PROVIDER'&&selection)
             await require('./paymentProviders/runtime').record(selection,false).catch(()=>{});
