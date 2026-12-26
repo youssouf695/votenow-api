@@ -56,7 +56,7 @@ const NAMES={person:id=>`(SELECT full_name FROM users WHERE id=${id})`,campaign:
 const holder=`coalesce((SELECT full_name FROM users WHERE id=w.organizer_id),'')`;
 // Toutes les traces déjà tenues par VoteNow, réunies sans en recopier aucune.
 const journalSql=`WITH entries AS (
- SELECT CASE WHEN a.action IN ('CAMPAIGN_FUNDS_RELEASED','CAMPAIGN_REFUND_STARTED') OR a.entity_type IN ('vote','topup','withdrawal') THEN 'money'
+ SELECT CASE WHEN a.action IN ('CAMPAIGN_FUNDS_RELEASED','CAMPAIGN_REFUND_STARTED','CAMPAIGN_REFUND_RETRIED','CAMPAIGN_REFUND_MARKED') OR a.entity_type IN ('vote','topup','withdrawal') THEN 'money'
    WHEN a.entity_type IN ('account','campaign') THEN 'accounts' ELSE 'settings' END AS category,
   a.action,a.actor_name AS actor,a.reason,a.created_at,
   jsonb_strip_nulls(jsonb_build_object('old_rate',a.details->'old_rate','new_rate',a.details->'new_rate','message',a.details->'message')) AS details,
