@@ -244,7 +244,7 @@ async function applyEvent(event, internal = false, verifiedLookup = false, provi
                 await operation.update({...details, status: blocked[0], error_code: blocked[1]}, {transaction});
                 return operation;
             }
-            if (expected === 'COMPLETED') await refunds.settle(transfer, {operation, fee: fee ?? operation.expected_amount - net}, transaction);
+            if (expected === 'COMPLETED') await refunds.settle(transfer, {operation, fee: fee ?? (operation.expected_amount - net || Number(operation.pricing_snapshot?.provider_fee) || 0)}, transaction);
             else await refunds.failed(transfer, transaction);
         } else {
             const withdrawal = await Withdrawal.findByPk(operation.domain_id, {

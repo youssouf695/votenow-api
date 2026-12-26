@@ -227,3 +227,17 @@ test('retrait approuvé mais pas encore parti : annulé aussi, et aucun envoi ta
  await put('kpay_operations',{id:operation,kind:'PAYOUT',domain_id:late.id,request_key:randomUUID(),fingerprint:'x',external_id:'w-late',environment:'production',status:'CREATED',expected_amount:500,target_net:500,request_payload:{},pricing_snapshot:{provider_selection:{provider_code:'campay'}},...stamp()});
  await assert.rejects(kpay.dispatch(operation),{code:'ORGANIZER_DEBT'});assert.equal(sent.length,0);
 });
+
+test('supplément commercial : rendu au votant et retiré des recettes, Card comprise',{skip},async()=>{
+ const owner=await user(),voter=await user('voter'),c=await campaign(owner),wallet=randomUUID();
+ await put('wallet_accounts',{id:wallet,user_id:voter.id,balance_fcfa:0,...stamp()});
+ const card=await vote(c,1000,{method:'votenow_card',wallet_user_id:voter.id});
+ await put('wallet_entries',{id:randomUUID(),wallet_id:wallet,amount_delta:-1100,balance_after:0,source_kind:'vote',source_id:card.id,...stamp()});
+ await seed("UPDATE financial_book SET kind='card_vote',lines=$2::jsonb WHERE kind='mobile_vote' AND source_id=$1",[card.id,JSON.stringify([[`card:${wallet}`,1100],[`organizer_available:${owner.id}`,-850],['commercial_commission',-150],['commercial_supplement',-100]].map(([account,amount])=>({account,amount})))]);
+ assert.equal((await disable(c.id)).refund_quote.total,1100);
+ await act(c.id,'refund');
+ assert.equal(await ledger('commercial_supplement'),0);assert.equal(await ledger('pre_coverage_collection'),0);
+ await refunds.sweep();
+ assert.equal(Number((await one('SELECT balance_fcfa AS n FROM wallet_accounts WHERE id=$1',[wallet])).n),1100);
+ assert.equal(await status(card.id),'refunded');await balanced();
+});

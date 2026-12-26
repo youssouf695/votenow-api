@@ -14,7 +14,7 @@ async function sweep(){
     WHERE o.environment=:mode AND ((o.kind IN ('DEPOSIT','WALLET_TOPUP','VOTE_REFUND') AND o.status IN ('INITIATING','PENDING','UNKNOWN'))
       OR (o.kind='VOTE_REFUND' AND (o.status='AWAITING_DETAILS' OR o.error_code='PAYOUT_FAILURE_UNVERIFIED')))
     AND o.provider_id IS NOT NULL AND coalesce(o.pricing_snapshot#>>'{provider_selection,provider_code}','kpay')='kpay'
-    AND o.created_at BETWEEN now()-interval '7 days' AND now()-interval '2 minutes'
+    AND o.created_at<now()-interval '2 minutes' AND (o.kind='VOTE_REFUND' OR o.created_at>=now()-interval '7 days')
     AND (o.created_at,o.id)>(:cursor,CAST(:cursorId AS uuid))
     ORDER BY o.created_at,o.id LIMIT 12`,{replacements:{mode,cursor,cursorId},logging:false});
   const last=rows.length===12?rows.at(-1):null;

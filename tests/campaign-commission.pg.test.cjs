@@ -130,3 +130,17 @@ test('une hausse héritée ou par l’ancienne voie ne touche pas une campagne q
  await legacy.setOrganizer(admin,owner.id,{commission_rate:10,reason});
  assert.deepEqual([await rate(voted.id),await rate(fresh.id)],[10,10]);
 });
+
+test('remboursement avec une commission pas encore reçue : la somme due rejoint ce que l’organisateur doit',{skip},async()=>{
+ const owner=await user(),c=await campaign(owner),other=await campaign(owner);await paid(c,100000);await withdrawn(owner,c,83000);
+ await change(c.id,20,'all',5000);await answer(owner,c.id,await pending(c.id),true);
+ const quote=(await control.act(admin,c.id,{action:'disable',reason_code:'request',message:'Merci de votre demande.'})).refund_quote;
+ assert.deepEqual([quote.total,quote.available,quote.votenow,quote.missing],[100000,0,17000,83000]);
+ await control.act(admin,c.id,{action:'refund'});
+ assert.equal(await debts.outstanding(owner.id),83000);assert.equal((await commission.detail(c.id)).due,0);
+ assert.equal(await ledger(`organizer_debt:${owner.id}`),83000);assert.equal(await ledger('commercial_commission'),0);
+ await paid(other,100000);await debts.collectAll();
+ assert.equal(await debts.outstanding(owner.id),0);assert.equal(await ledger(`organizer_debt:${owner.id}`),0);assert.equal(await balance(owner.id),2000);
+ const money=await funds.campaignMoney(c.id);assert.equal(money.commission,15000,'la correction sort des sommes affichées');
+ await balanced();
+});

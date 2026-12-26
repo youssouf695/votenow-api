@@ -97,6 +97,8 @@ Remboursement des votants
 - Seuls les paiements réellement encaissés sont rendus ; ceux sans preuve sont comptés à part (25 paiements d'essai).
 - Rien ne part tant qu'il manque de l'argent : les autres gains de l'organisateur comblent d'abord, ses retraits sont bloqués pendant ce temps.
 - Les frais d'envoi sont avancés par VoteNow, puis repris à l'organisateur.
+- Une commission corrigée mais pas encore reçue s'ajoute à ce que l'organisateur doit aux votants.
+- Si le prestataire ne donne pas ses frais, le tarif prévu est repris à l'organisateur.
 - Décision définitive : la campagne ne revient plus en ligne.
 - Un envoi incertain n'est jamais renvoyé. Il se marque à la main, avec une référence unique, seulement si le prestataire ne peut pas donner le résultat.
 - Pas de second administrateur pour marquer à la main : un administrateur seul serait bloqué. L'action et son auteur sont au journal.
@@ -127,3 +129,4 @@ Suivi
 - Défaut trouvé et corrigé : une mise à jour précédente avait retiré la séparation par campagne dans l'écriture des retraits. Aucun retrait réel n'était concerné.
 - 6 anciens paiements réels (600 FCFA) sont hors du grand livre : une correction de commission ne les touche pas.
 - Soldes des prestataires jamais lus ou anciens : 1 102 FCFA connus pour 31 776 FCFA dus.
+- Un changement de commission et un vote payé par Card au même instant peuvent se gêner : la base annule l'un des deux, sans perte d'argent, et il faut le refaire.

@@ -185,6 +185,7 @@ async function checkTreasury(quote,operationId=null) {
     WHERE kind IN ('PAYOUT','VOTE_REFUND') AND status IN ('CREATED','INITIATING','PENDING','UNKNOWN','AWAITING_DETAILS','RECONCILIATION')
       AND pricing_snapshot#>>'{provider_selection,account_id}'=:account
       AND (:exclude IS NULL OR id<>CAST(:exclude AS uuid))
+      AND NOT (kind='VOTE_REFUND' AND EXISTS(SELECT 1 FROM campaign_refund_transfers t WHERE t.id=domain_id AND t.status='done'))
       `,{
     replacements:{account:selection.account_id,exclude:operationId}
   });

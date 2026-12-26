@@ -38,7 +38,7 @@ exports.getDashboard = async (req, res) => {
       raw: true
     });
 
-    const [{corrected: moved}] = await sequelize.query('SELECT coalesce(sum(adjustment_fcfa),0) AS corrected FROM campaign_commission_changes', {type: sequelize.QueryTypes.SELECT});
+    const [{corrected: moved}] = await sequelize.query(`SELECT coalesce(sum(c.adjustment_fcfa),0) AS corrected FROM campaign_commission_changes c WHERE ${commissionAdjusted.kept('c')}`, {type: sequelize.QueryTypes.SELECT});
     const corrected = Number(moved);
 
     const [pendingWithdrawals, pendingWithdrawalsAmount, totalVotes] = await Promise.all([
@@ -169,7 +169,7 @@ exports.getUserDetails = async (req, res) => {
       return res.status(404).json({ error: 'Utilisateur non trouvé' });
     }
 
-    const corrections = '(SELECT coalesce(sum(c.adjustment_fcfa),0) FROM campaign_commission_changes c JOIN events x ON x.id=c.event_id WHERE x.organizer_id=$1)';
+    const corrections = `(SELECT coalesce(sum(c.adjustment_fcfa),0) FROM campaign_commission_changes c JOIN events x ON x.id=c.event_id WHERE x.organizer_id=$1 AND ${commissionAdjusted.kept('c')})`;
     const [totals] = await sequelize.query(`
       SELECT
        (SELECT count(*) FROM events WHERE organizer_id=$1) AS total_events,
