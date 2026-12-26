@@ -14,3 +14,8 @@ test('uncategorized campaigns, amount floor, names and dates follow real model c
 test('candidate numbers, ownership references, image URLs and partner URLs are checked',()=>{
  const d=data();d.candidates=[{...candidate(null),number:1},{...candidate(null),number:1}];assert.throws(()=>validateThrough(normalize(d),3),{status:400});d.candidates[1].number=2;d.candidates[0].photo_url='javascript:alert(1)';assert.throws(()=>validateThrough(normalize(d),3),{status:400});d.candidates[0].photo_url='';d.content.partners=[{name:'Partenaire',website:'http://example.org'}];assert.throws(()=>validateThrough(normalize(d),4),{status:400});
 });
+test('candidate avatar is optional and limited to known drawings',()=>{
+ const d=data();d.candidates=[{...candidate(null),avatar:'female'},candidate(null)];
+ assert.deepEqual(normalize(d).candidates.map(c=>c.avatar),['female',null]);
+ d.candidates[1].avatar='autre';assert.throws(()=>normalize(d),{status:400});
+});

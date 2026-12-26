@@ -10,8 +10,9 @@ for (const [name, extra, referral] of [
   ['ancien votant', { account_type: 'voter', referral_code_from_link: 'ABC' }, 'link'],
   ['ancien organisateur', { account_type: 'organizer', referral_code_explicit: 'ABC' }, 'code'],
   ['rôle manipulé', { role: 'admin', account_type: 'admin' }, null],
+  ['accord WhatsApp décoché', { allow_whatsapp_contact: false }, null],
 ]) test('inscription publique avec OTP : ' + name, async () => {
-  let pending, sent, created, attached, validated;
+  let pending, sent, created, attached, validated, consent;
   const secret = 'test'.repeat(10);
   const dependencies = {
     'node:crypto': require('node:crypto'), sequelize: require('sequelize'), jsonwebtoken: jwt,
@@ -29,7 +30,7 @@ for (const [name, extra, referral] of [
       cleanCode: value => value, validateRegistrationCode: value => { validated = value; },
       attachReferral: (id, code, source) => { attached = [id, code, source]; },
     },
-    '../services/adminUserOutreach': { saveRegistrationPreference() {}, recordSignup() {} },
+    '../services/adminUserOutreach': { saveRegistrationPreference(id, allowed) { consent = allowed; }, recordSignup() {} },
   };
   const controller = {};
   vm.runInNewContext(source, { exports: controller, require: key => dependencies[key], Buffer });
@@ -51,4 +52,5 @@ for (const [name, extra, referral] of [
   assert.equal(jwt.verify(res.body.token, secret).role, 'organizer');
   assert.deepEqual(attached, referral ? [1, 'ABC', referral] : undefined);
   assert.equal(pending, null);
+  assert.equal(consent, extra.allow_whatsapp_contact ?? true);
 });

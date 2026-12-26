@@ -33,4 +33,4 @@ async function remove(user,key){
  const [row]=await query('UPDATE user_presentation_templates SET deleted_at=clock_timestamp() WHERE id=:id AND user_id=:user AND deleted_at IS NULL RETURNING id',{id:id(key),user:user.id});
  if(!row)throw fail('Modèle introuvable',404);return {deleted:true};
 }
-module.exports={list,create,rename,duplicate,remove,appearance};
+module.exports={list,create,rename,duplicate,remove,appearance,templateId:id,templateName:name};

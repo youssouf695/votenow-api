@@ -128,8 +128,14 @@ function categories(input) {
     return {id,name,position:index,cover_image_url:safeUrl(row.cover_image_url,'Couverture catégorie'),avatar_url:safeUrl(row.avatar_url,'Profil catégorie')};
   });
 }
+// Avatar d'un candidat sans photo : 'female', 'male' ou null (neutre).
+function avatar(value) {
+  if (value === undefined || value === null || value === '') return null;
+  if (!['female','male'].includes(value)) throw invalid('Avatar invalide');
+  return value;
+}
 function partners(input) {
   if (!Array.isArray(input) || input.length > 100) throw invalid('Maximum 100 partenaires');
   return input.map(row=>({name:text(row.name,150,'Nom partenaire',true),logo_url:safeUrl(row.logo_url,'Logo'),website:safeUrl(row.website,'Site partenaire'),contact:text(row.contact ?? '',200,'Contact partenaire')}));
 }
-module.exports={settings,categories,partners,safeUrl};
+module.exports={settings,avatar,categories,partners,safeUrl};

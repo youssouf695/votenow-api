@@ -21,7 +21,7 @@ function publicEvent(row){
 
 // Rangs (ex æquo compris) et total calculés en base sur tous les candidats actifs ; limit ne réduit que la liste renvoyée.
 async function ranking(eventId,{limit=null,compact=false}={}){
- const rows=await sequelize.query(`SELECT id,${compact?'':'name,number,photo_url,'}vote_count,
+ const rows=await sequelize.query(`SELECT id,${compact?'':'name,number,photo_url,avatar,'}vote_count,
    rank() OVER (ORDER BY vote_count DESC)::integer AS rank,(sum(vote_count) OVER ())::integer AS total
   FROM candidates WHERE event_id=:eventId AND is_active ORDER BY vote_count DESC,id LIMIT :limit`,
   {replacements:{eventId,limit},type:sequelize.QueryTypes.SELECT,logging:false});

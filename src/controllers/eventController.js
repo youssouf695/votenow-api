@@ -6,6 +6,7 @@ const { Op } = require('sequelize');
 const { campaignVotePrice } = require('../services/campaignVotePrice');
 const commissionService = require('../services/campaignCommission');
 const publicResults = require('../services/publicResults');
+const { avatar: candidateAvatar } = require('../services/campaignSettings');
 
 
 // ==================== UTILITAIRE ====================
@@ -382,7 +383,7 @@ exports.getCandidates = async (req, res) => {
 exports.addCandidate = async (req, res) => {
   try {
     const { eventId } = req.params;
-    const { name, number, bio, photo_url, slogan, category_id } = req.body;
+    const { name, number, bio, photo_url, slogan, category_id, avatar } = req.body;
 
     const event = await Event.findOne({
       where: { id: eventId, organizer_id: req.user.id }
@@ -422,7 +423,8 @@ exports.addCandidate = async (req, res) => {
       category_id: category_id || null,
       number:    number    || null,
       bio:       bio       || null,
-      photo_url: photo_url || null
+      photo_url: photo_url || null,
+      avatar: candidateAvatar(avatar)
     });
 
     res.status(201).json({ message: 'Candidat ajouté avec succès', candidate });
@@ -451,7 +453,7 @@ exports.updateCandidate = async (req, res) => {
       return res.status(404).json({ error: 'Candidat non trouvé' });
     }
 
-    const allowed = ['slogan', 'category_id', 'name', 'number', 'bio', 'photo_url', 'is_active', 'position', 'metadata'];
+    const allowed = ['slogan', 'category_id', 'name', 'number', 'bio', 'photo_url', 'avatar', 'is_active', 'position', 'metadata'];
     const updates = {};
     allowed.forEach(field => {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
@@ -461,6 +463,7 @@ exports.updateCandidate = async (req, res) => {
     if (updates.slogan !== undefined && updates.slogan !== null && (typeof updates.slogan !== 'string' || updates.slogan.length > 200)) return res.status(400).json({ error: 'Slogan limité à 200 caractères' });
     if (updates.category_id && !/^[a-f0-9-]{36}$/i.test(updates.category_id)) return res.status(400).json({ error: 'Catégorie invalide' });
     if (updates.category_id && !await CampaignCategory.findOne({ where: { id: updates.category_id, event_id: candidate.event_id } })) return res.status(400).json({ error: 'Catégorie invalide pour cette campagne' });
+    if (updates.avatar !== undefined) updates.avatar = candidateAvatar(updates.avatar);
     if (updates.category_id === '') updates.category_id = null;
     await candidate.update(updates);
 

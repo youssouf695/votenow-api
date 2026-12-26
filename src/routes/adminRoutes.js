@@ -34,6 +34,10 @@ router.get('/outreach',[
 router.post('/outreach/read',outreachAction(req=>userOutreach.markAllRead(req.user)));
 router.post('/outreach/:notificationId/read',[param('notificationId').isLength({min:26,max:26})],outreachAction(req=>userOutreach.markRead(req.user,req.params.notificationId)));
 router.post('/outreach/:notificationId/contacted',[param('notificationId').isLength({min:26,max:26})],outreachAction(req=>userOutreach.confirmContact(req.user,req.params.notificationId)));
+const templateAction=action=>async(req,res)=>{res.set('Cache-Control','no-store');try{res.json(await action(require('../services/templateCatalog'),req));}catch(error){res.status(error.status||503).json({error:error.status?error.message:'Modèles indisponibles.'});}};
+router.get('/configurations/campaign-templates',templateAction(s=>s.adminList()));
+router.post('/configurations/campaign-templates',templateAction((s,req)=>s.share(req.user,req.body)));
+router.patch('/configurations/campaign-templates/:id',templateAction((s,req)=>s.update(req.user,req.params.id,req.body)));
 router.get('/configurations/security',securityAction(()=>securityMonitoring.ready().then(async ready=>{if(!ready)throw Object.assign(new Error('Migration de surveillance non installée.'),{status:503});return require('../config/database').query('SELECT enabled,window_minutes,pin_failures,payment_failures,withdrawal_attempts,unauthorized_attempts,version,updated_at FROM security_monitoring_policy WHERE singleton',{type:require('../config/database').QueryTypes.SELECT}).then(rows=>rows[0]);})));
 router.get('/configurations/security/history',securityAction(()=>securityMonitoring.policyHistory()));
 router.patch('/configurations/security',securityAction(req=>securityMonitoring.configure(req.user,req.body||{})));

@@ -1,7 +1,7 @@
 const crypto=require('node:crypto'),db=require('../config/database'),{QueryTypes,Op}=require('sequelize');
 const {Event,Candidate,CampaignCategory,Payment}=require('../models'),validate=require('./campaignSettings');
 const {campaignVotePrice}=require('./campaignVotePrice');
-const commission=require('./campaignCommission');
+const commission=require('./campaignCommission'),templates=require('./templateCatalog');
 const fail=(message,status=400)=>Object.assign(new Error(message),{status});
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(v);
 const query=(sql,replacements={},transaction)=>db.query(sql,{replacements,type:QueryTypes.SELECT,transaction});
@@ -24,7 +24,7 @@ function normalize(input){
   if(c.is_active!==undefined&&typeof c.is_active!=='boolean')throw fail('État de candidat invalide');
   const number=c.number===''||c.number==null?null:Number(c.number);
   if(number!==null&&(!Number.isInteger(number)||number<1||number>999))throw fail('Numéro candidat invalide (1 à 999)');
-  return {id:c.id,name:str(c.name,150,'Nom candidat'),slogan:str(c.slogan,200,'Slogan'),bio:str(c.bio,10000,'Biographie'),photo_url:str(c.photo_url,2048,'Photo candidat'),number,category_id:c.category_id||null,is_active:c.is_active!==false,position:i};
+  return {id:c.id,name:str(c.name,150,'Nom candidat'),slogan:str(c.slogan,200,'Slogan'),bio:str(c.bio,10000,'Biographie'),photo_url:str(c.photo_url,2048,'Photo candidat'),avatar:validate.avatar(c.avatar),number,category_id:c.category_id||null,is_active:c.is_active!==false,position:i};
  });
  if(new Set(candidates.map(c=>c.id)).size!==candidates.length)throw fail('Candidats dupliqués');
  const content={header_text:str(input.content.header_text,240,'Message d’accueil'),footer_text:str(input.content.footer_text,500,'Pied de page'),partners:rows(input.content.partners,100,'Partenaires').map(p=>{if(!object(p))throw fail('Partenaire invalide');return {name:str(p.name,150,'Nom partenaire'),logo_url:str(p.logo_url,2048,'Logo'),website:str(p.website,2048,'Site partenaire'),contact:str(p.contact,200,'Contact partenaire')}})};
@@ -64,7 +64,8 @@ async function source(id,user,transaction){
  if(event.status!=='draft'||event.archived_at)throw fail('Cette campagne n’est pas en cours de création. Ouvrez sa fiche de gestion.',409);
  const categories=await CampaignCategory.findAll({where:{event_id:id},order:[['id','ASC']],transaction});
  const candidates=await Candidate.findAll({where:{event_id:id},order:[['id','ASC']],transaction});
- const digest=value=>crypto.createHash('sha256').update(JSON.stringify([value,categories.map(r=>r.toJSON()),candidates.map(r=>r.toJSON())])).digest('hex');
+ // avatar absent : même empreinte qu'avant l'ajout du champ, les parcours en cours restent valides.
+ const digest=value=>crypto.createHash('sha256').update(JSON.stringify([value,categories.map(r=>r.toJSON()),candidates.map(r=>{const {avatar,...row}=r.toJSON();return avatar?{...row,avatar}:row})])).digest('hex');
  // Les conditions tarifaires sont fixées par VoteNow : leur changement ne périme pas les saisies de l'organisateur.
  const content=Object.fromEntries(Object.entries(event.toJSON()).filter(([key])=>!/^(commission_|commercial_supplement_|updated_at$|updatedAt$)/.test(key)));
  // previousHash : empreinte des parcours enregistrés avant cette règle.
@@ -85,13 +86,13 @@ async function create(user,input){
  const data=normalize(input.data);validateThrough(data,1);
  const target=input.target_step;if(![1,2].includes(target))throw fail('Étape initiale invalide');
  const existing=await query('SELECT event_id FROM campaign_setups WHERE request_key=:key',{key:input.request_key});if(existing[0])return get(user,existing[0].event_id);
- let id;
+ let id;const site_config=await templates.defaultPresentation();
  try{await db.transaction(async transaction=>{
  await query('SELECT id FROM users WHERE id=:userId FOR UPDATE',{userId:user.id},transaction);
  const hasPreviousCampaign=await Event.count({where:{organizer_id:user.id},transaction});
  const b=data.basics,slug=b.title.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,120)||'campagne';
  const inherited=await commission.resolve(user.id,null,transaction);
- const event=await Event.create({...b,title:b.title.trim(),description:b.description||null,cover_image_url:b.cover_image_url||null,avatar_url:b.avatar_url||null,starts_at:b.starts_at||null,ends_at:b.ends_at||null,organizer_id:user.id,slug:`${slug}-${crypto.randomUUID().slice(0,8)}`,status:'draft',commission_rate:inherited.commission_rate,commission_rate_override:null,votes_per_payment:1,site_config:validate.settings({template_id:'editorial',show_categories:true})},{transaction});id=event.id;
+ const event=await Event.create({...b,title:b.title.trim(),description:b.description||null,cover_image_url:b.cover_image_url||null,avatar_url:b.avatar_url||null,starts_at:b.starts_at||null,ends_at:b.ends_at||null,organizer_id:user.id,slug:`${slug}-${crypto.randomUUID().slice(0,8)}`,status:'draft',commission_rate:inherited.commission_rate,commission_rate_override:null,votes_per_payment:1,site_config},{transaction});id=event.id;
  await require('./organizerContracts').createForCampaign(event.id,transaction);
  if(hasPreviousCampaign===0)await require('./adminUserOutreach').recordFirstCampaign(user.id,event.id,transaction);
  const s=await source(id,user,transaction);await query('INSERT INTO campaign_setups(event_id,request_key,step,completed,data,source_hash) VALUES(:id,:key,:step,:completed,CAST(:data AS jsonb),:hash)',{id,key:input.request_key,step:target,completed:target===2?1:0,data:JSON.stringify(data),hash:s.hash},transaction);
@@ -114,7 +115,7 @@ async function save(user,id,input){
  });
 }
 async function restart(user,id,input){if(!uuid(id)||input.confirm_discard!==true)throw fail('Confirmation de rechargement requise');return db.transaction(async transaction=>{const s=await source(id,user,transaction),row=await selectSetup(id,transaction,true);checkRevision(row,input);const [updated]=await query('UPDATE campaign_setups SET data=CAST(:data AS jsonb),source_hash=:hash,step=1,completed=0,revision=revision+1,updated_at=now() WHERE event_id=:id RETURNING *',{id,data:JSON.stringify(initial(s)),hash:s.hash},transaction);return snapshot(s,updated)})}
-async function publish(user,id,input){if(!uuid(id))throw fail('Campagne invalide');return db.transaction(async transaction=>{
+async function publish(user,id,input){if(!uuid(id))throw fail('Campagne invalide');const result=await db.transaction(async transaction=>{
  const existing=await Event.findOne({where:{id,organizer_id:user.id},transaction,lock:transaction.LOCK.UPDATE});
  if(!existing)throw fail('Campagne introuvable',404);
  const already=await selectSetup(id,transaction,true);
@@ -137,5 +138,5 @@ async function publish(user,id,input){if(!uuid(id))throw fail('Campagne invalide
  await s.event.update({...b,title:b.title.trim(),description:b.description||null,cover_image_url:b.cover_image_url||null,avatar_url:b.avatar_url||null,starts_at:b.starts_at||new Date(),ends_at:b.ends_at||null,site_config:config,partners:validate.partners(data.content.partners),status:'active',site_version:s.event.site_version+1},{transaction});
  await require('./presentationVersions').record(id,config,user.id,transaction);
  return {event:s.event.toJSON(),message:'Campagne enregistrée et publiée.'};
-})}
+});await templates.remember(user,result.event);return result}
 module.exports={normalize,validateThrough,get,create,save,publish,restart};

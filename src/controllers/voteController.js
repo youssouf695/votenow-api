@@ -210,7 +210,7 @@ exports.getEventStats = async (req, res) => {
 
     const candidatesStats = await Candidate.findAll({
       where: { event_id: eventId },
-      attributes: ['id', 'name', 'number', 'photo_url', 'vote_count'],
+      attributes: ['id', 'name', 'number', 'photo_url', 'avatar', 'vote_count'],
       order: [['vote_count', 'DESC']]
     });
 

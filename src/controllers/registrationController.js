@@ -14,8 +14,9 @@ exports.send=async(req,res)=>{try{
  if(await User.findOne({where:{[Op.or]:[where(fn('lower',col('email')),email),where(fn('regexp_replace',col('phone'),'[^0-9]','','g'),phone)]}}))throw fail('Email ou téléphone déjà utilisé',409);
  if(referralCode)await require('../services/partnerProgram').validateRegistrationCode(referralCode,{email,phone});
  await db.query(`DELETE FROM pending_registrations WHERE id IN (SELECT id FROM pending_registrations WHERE expires_at < now() ORDER BY expires_at LIMIT 1000)`);
+ // Le numéro donné à l'inscription permet le message de bienvenue ; retrait possible dans Paramètres.
  const code=crypto.randomInt(100000,1000000).toString(),id=crypto.randomUUID(),data={full_name:full_name.trim(),phone,role:'organizer',password_hash:await bcrypt.hash(password,12),
-  whatsapp_contact_allowed:req.body.allow_whatsapp_contact===true,preferred_language:req.body.language==='en'?'en':'fr',
+  whatsapp_contact_allowed:req.body.allow_whatsapp_contact!==false,preferred_language:req.body.language==='en'?'en':'fr',
   ...(referralCode?{partner_referral_code:require('../services/partnerProgram').cleanCode(referralCode),partner_referral_source:referralSource}:{})};
  await PendingRegistration.upsert({id,email,data,code_hash:digest(id,email,code),attempts:0,expires_at:new Date(Date.now()+15*60000)});
  try{await sendVerificationEmail(email,code,data.full_name,{kind:'registration',language:emailLanguage(req)})}catch{await PendingRegistration.destroy({where:{email,id}});throw fail('Le code n’a pas pu être envoyé. Réessayez plus tard.',503)}

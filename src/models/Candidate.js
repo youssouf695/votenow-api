@@ -41,6 +41,8 @@ const Candidate = sequelize.define('Candidate', {
       isUrl: true
     }
   },
+  // Dessin affiché sans photo ; null = neutre.
+  avatar: { type: DataTypes.STRING(10), allowNull: true, validate: { isIn: [['female', 'male']] } },
   vote_count: {
     type: DataTypes.INTEGER,
     defaultValue: 0,

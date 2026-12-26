@@ -49,6 +49,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/votes', voteRoutes);
 app.use('/api/withdrawals', withdrawalRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/users',require('./routes/accountRoutes'));
 app.use('/api/partners',require('./routes/partnerRoutes'));
 app.use('/api/claims', require('./routes/financialClaimRoutes').organizer);
 app.use('/api/conversations',require('./routes/conversationRoutes').organizer);

@@ -17,7 +17,7 @@ exports.saveSite=async(req,res)=>{try{
  const config=validate.settings(req.body.site_config);
  const groups=validate.categories(req.body.categories??[]);
  const partners=validate.partners(req.body.partners??[]);
- await sequelize.transaction(async transaction=>{
+ const saved=await sequelize.transaction(async transaction=>{
   const event=await owned(req.params.id,req.user,transaction);
   if (!Number.isInteger(req.body.expected_version) || req.body.expected_version !== event.site_version) throw fail('La campagne a été modifiée ailleurs. Rechargez la page avant d’enregistrer.',409);
   if(event.archived_at)throw fail('Une campagne archivée ne peut plus être modifiée',409);
@@ -37,7 +37,9 @@ exports.saveSite=async(req,res)=>{try{
   if(visualChange)await versions.record(event.id,config,req.user.id,transaction);
   // Publié : le brouillon privé de cet utilisateur n'a plus lieu d'être.
   await require('../services/siteDrafts').discard(req.user,event.id,transaction);
+  return event;
  });
+ await require('../services/templateCatalog').remember({id:saved.organizer_id},saved);
  return exports.getSite(req,res);
 }catch(err){error(res,err);}};
 exports.archive=async(req,res)=>{try{
